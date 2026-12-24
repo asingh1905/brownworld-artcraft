@@ -1,0 +1,11 @@
+[Unit]
+Description=Check for new official ArtCraft web releases hourly
+
+[Timer]
+OnCalendar=hourly
+RandomizedDelaySec=180
+Persistent=true
+Unit=artcraft-upstream-updater.service
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,16 @@
+{
+  "name": "brownworld-artcraft-host",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Host for the official open-source ArtCraft web apps, with Google Drive-only storage and automatic upstream updates.",
+  "type": "module",
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning server/index.js",
+    "dev": "NODE_ENV=development node --disable-warning=ExperimentalWarning server/index.js",
+    "test": "node --disable-warning=ExperimentalWarning --test tests/*.test.mjs"
+  },
+  "engines": { "node": ">=22" },
+  "dependencies": {
+    "express": "^5.1.0"
+  }
+}

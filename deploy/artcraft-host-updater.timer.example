@@ -1,0 +1,11 @@
+[Unit]
+Description=Check host repo for updates every 5 minutes
+
+[Timer]
+OnUnitActiveSec=5min
+OnBootSec=2min
+Persistent=true
+Unit=artcraft-host-updater.service
+
+[Install]
+WantedBy=timers.target

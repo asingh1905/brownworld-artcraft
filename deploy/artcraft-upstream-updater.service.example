@@ -1,0 +1,13 @@
+[Unit]
+Description=Update official ArtCraft web app releases
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=ubuntu
+Group=ubuntu
+Environment=ARTCRAFT_SUITE_ROOT=/home/ubuntu/artcraft-suite
+ExecStart=/home/ubuntu/brownworld-artcraft/scripts/update_upstream_apps.sh
+TimeoutStartSec=1800
+Nice=10

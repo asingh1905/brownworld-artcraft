@@ -1,0 +1,12 @@
+[Unit]
+Description=Auto-update the ArtCraft host from its GitHub repository
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=ubuntu
+Group=ubuntu
+WorkingDirectory=/home/ubuntu/brownworld-artcraft
+ExecStart=/home/ubuntu/brownworld-artcraft/scripts/self_update.sh
+TimeoutStartSec=300

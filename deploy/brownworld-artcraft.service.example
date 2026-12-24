@@ -1,0 +1,21 @@
+[Unit]
+Description=ArtCraft host — official ArtCraft web apps + Google Drive bridge
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ubuntu
+Group=ubuntu
+WorkingDirectory=/home/ubuntu/brownworld-artcraft
+EnvironmentFile=/home/ubuntu/brownworld-artcraft/.env
+ExecStart=/usr/bin/node --disable-warning=ExperimentalWarning /home/ubuntu/brownworld-artcraft/server/index.js
+Restart=always
+RestartSec=3
+MemoryMax=768M
+Nice=5
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
