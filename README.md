@@ -8,8 +8,8 @@ The apps are not cloned, reimplemented or hard-coded. The server downloads the l
 
 | | |
 | --- | --- |
-| ![ArtCraft home](docs/screenshots/home.png) | ![Google Drive setup view](docs/screenshots/drive.png) |
-| **Home** — the 13 official apps, loaded from the live manifest | **Google Drive** — honest setup state until the OAuth redirect URL is added |
+| ![ArtCraft home](docs/screenshots/home.png) | ![Google Drive sign-in view](docs/screenshots/drive.png) |
+| **Home** — the 13 official apps, loaded from the live manifest | **Google Drive** — sign in with Google; files live in your own Drive |
 | ![Official DeckCraft in the host workspace](docs/screenshots/deckcraft.png) | |
 | **Official DeckCraft** — running in the same-origin host workspace (`?host=parent`) | **Gallery:** more real app screenshots are in [`docs/screenshots/apps/`](docs/screenshots/apps/) and [`apps-gallery.jpg`](docs/screenshots/apps-gallery.jpg) |
 
@@ -45,20 +45,17 @@ Each zip's `HOSTING.md` states the site is static and works under any path prefi
 - **No personal cloud here:** there is **no user file database and no local file storage** on the server. The Node host is stateless apart from an encrypted HttpOnly session cookie that carries your Google refresh token + CSRF token; files live only in your Drive. The Node server proxies Drive API calls so tokens are never exposed to page scripts.
 - **Scope:** `https://www.googleapis.com/auth/drive.file` — the host sees files created or opened by ArtCraft (stored under the `ArtCraft` folder), not your entire Drive. Change `driveScope` in `server/config.js` only if you understand the Google verification implications.
 
-### The one-time Google Cloud step (why the live page shows a setup note)
+### Google sign-in / one-time setup for new deployments
 
-The host already has the Google OAuth client ID/secret from this machine's existing client. Google still returns `redirect_uri_mismatch` for the new domain until the callback URL is authorized in Google Cloud Console. The host probes this automatically and shows the exact URL to add:
+On the live deployment, the OAuth client now accepts the redirect URI: `/api/me` reports `oauthReady:true`, and `/api/auth/google/start` redirects to Google's sign-in page with a Secure encrypted state cookie and `drive.file` scope. Click **Sign in with Google** to connect your Drive. (I could not complete the final Google consent screen myself because it needs your Google account/password; everything before that point is verified, and the full Drive save/open flow is covered by the mocked Google tests and real-app bridge test below.)
 
-1. Open **Google Cloud Console → APIs & Services → Credentials → your OAuth 2.0 Client ID**.
-2. Under **Authorized redirect URIs**, add:
+For a fresh deployment (or a different OAuth client), Google returns `redirect_uri_mismatch` until you add this exact URL in **Google Cloud Console → APIs & Services → Credentials → your OAuth 2.0 Client ID → Authorized redirect URIs**:
 
-   ```
-   https://brownworld-artcraft.duckdns.org/auth/google/callback
-   ```
+```
+https://brownworld-artcraft.duckdns.org/auth/google/callback
+```
 
-3. Save. The live page checks every ~12 seconds and turns on the **Sign in with Google** button automatically — no redeploy needed.
-
-If you use a different OAuth client, set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` in the server `.env` (see [`.env.example`](.env.example)), restart the service, and authorize the same redirect URI on that client. Until this is done the host clearly says Drive sign-in needs setup; all 13 apps still work standalone.
+The host probes Google automatically, decodes Google's `authError` response, shows the exact redirect URL in a setup note while it is rejected, and turns on the **Sign in with Google** button within ~12 seconds once accepted — no redeploy needed. Set `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` in `.env` (see [`.env.example`](.env.example)) when using another client. Until configured, all 13 apps still work standalone.
 
 ---
 
@@ -148,14 +145,14 @@ Manual/live verification on the deployment:
 - **11 of 13 apps rendered their real UI in headless Chrome** and were screenshotted: PdfCraft, WordCraft, GridCraft, DeckCraft, LightCraft, DesignCraft, FigCraft, EffectCraft, FilmCraft, SoundCraft and CADCraft (see `docs/screenshots/apps/`). Unhashed JS (EffectCraft/FilmCraft/LightCraft/SoundCraft) revalidates on every load so updates are picked up; FigCraft's hashed `.wasm.bin` is immutable and its boot glue revalidates.
 - **PhotoCraft and VectorCraft:** their pages, boot modules and payloads all download correctly (PhotoCraft's gzip parts verified byte-for-byte via HTTP; VectorCraft's 229 MB site including fonts/icons served), but neither finished initializing inside the software-rendered headless Chrome test environment (no console errors; PhotoCraft stalls the same way on a bare Python static server, so it is not a hosting/header issue). Both are unmodified upstream releases; they need verification in a normal GPU WebGPU/WebGL2 browser. Their releases follow the same documented MIME/gzip/caching requirements enforced by Nginx.
 - Official **DeckCraft** loaded in headless Chrome (WebGL2 fallback) and the real `craft-web-host` bridge was exercised: `deckcraft:ready` → host handshake → `open` → `file.save` command → `deckcraft:save` message (4,431 bytes, `saveAs:true`), confirming the host can drive real app saves for Drive auto-save.
-- Host page rendered with zero console errors; the Drive setup notice correctly shows the Google redirect URL while the OAuth client rejects it. `api/me` reports `configured:true`, `oauthReady:false`, `reason:"redirect_uri_mismatch"` until the one Google Cloud URL is added.
+- Host page rendered with zero console errors. Earlier in the session Google returned an encoded `redirect_uri_mismatch`; after fixing the probe to decode `authError` and once the redirect URI was accepted by Google Cloud, `/api/me` now reports `oauthReady:true`, the home page no longer shows the setup note, and `/api/auth/google/start` returns a 302 to Google sign-in with `HttpOnly; Secure; SameSite=Lax` state cookie and `drive.file` scope. Mocked tests verify detection of the mismatch state (`reason:"redirect_uri_mismatch"`, blocked start).
 - Live cache policy verified by headers: content-hashed JS/WASM = immutable; unhashed JS/WASM such as EffectCraft/FilmCraft/LightCraft/SoundCraft and PhotoCraft parts = `no-cache` (so upstream updates are never hidden by stale browser cache).
 
 ---
 
 ## Honest limitations
 
-- **Google Drive sign-in on this live deployment is pending one Google Cloud console action** (add the redirect URI above). Code, tests, cookie/token handling and the bridge are done and verified; the host auto-detects when Google accepts the URI. Until then apps on the live site run in normal local-file mode.
+- **Live Google Drive sign-in needs your interactive Google consent once:** the redirect URI is accepted and the button works, but I can't authenticate to your Google account from here. After signing in, the first save creates/updates a file in the `ArtCraft` folder in your Drive; the mocked Drive tests + real DeckCraft bridge verify the code path. If a write ever fails, check the error toast and `journalctl -u brownworld-artcraft.service`.
 - **PhotoCraft and VectorCraft headless verification gap:** both are served exactly as upstream published and their assets load, but the headless software renderer used for screenshots stalled while initializing them. No source or headers were changed; do a real-browser check after GPU/WebGPU is available if those two are critical.
 - `drive.file` scope only lets the host see files ArtCraft creates/opens (inside its `ArtCraft` folder). It does not browse your whole Drive unless the scope is broadened and the OAuth app is verified by Google.
 - Autosave depends on each app implementing the shared `file.save` command and `save` bridge messages (all current web builds use `craft-web-host`; `file.save` verified on DeckCraft, other apps follow the same contract and fall back to Ctrl/⌘+S / File→Save). No document bytes are stored server-side; a save requires an internet connection and signed-in Google Drive.

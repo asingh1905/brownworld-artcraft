@@ -61,7 +61,7 @@ In Google Cloud Console for the OAuth 2.0 **Web application** client:
 2. Add the Authorized redirect URI:
    `https://brownworld-artcraft.duckdns.org/auth/google/callback`
    (exact scheme + host + path; no trailing slash).
-3. Save; restart only if you changed client id/secret. The host probes the redirect URL and turns on **Sign in with Google** automatically once accepted.
+3. Save; restart only if you changed client id/secret. The host probes the redirect URL (decoding Google's `authError` parameter) and turns on **Sign in with Google** automatically once accepted. If it is rejected, the page shows the exact redirect URI to add and re-checks every ~12 s. The live deployment currently reports `oauthReady:true`.
 
 Scope requested: `openid email profile https://www.googleapis.com/auth/drive.file`. ArtCraft then sees only files it creates/opens in the `ArtCraft` folder of the user's Drive. No local accounts or local document storage exist.
 
