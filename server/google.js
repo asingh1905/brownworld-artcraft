@@ -28,6 +28,10 @@ async function readJson(response) {
   try { return JSON.parse(text); } catch { return { raw: text }; }
 }
 
+const JSON_TIMEOUT = 30_000;
+const UPLOAD_TIMEOUT = 120_000;
+const timeout = (ms) => AbortSignal.timeout(ms);
+
 export class GoogleClient {
   constructor(config, fetchImpl = fetch) {
     this.config = config;
@@ -76,7 +80,7 @@ export class GoogleClient {
         scope: 'openid email',
         state: 'server-probe',
       });
-      const response = await this.fetch(`${AUTH_URL}?${params.toString()}`, { method: 'GET', redirect: 'manual', headers: { 'User-Agent': 'ArtCraft-Host/1.0' } });
+      const response = await this.fetch(`${AUTH_URL}?${params.toString()}`, { method: 'GET', redirect: 'manual', headers: { 'User-Agent': 'ArtCraft-Host/1.0' }, signal: timeout(JSON_TIMEOUT) });
       const location = response.headers.get('location') || '';
       const parsedLocation = location ? new URL(location, 'https://accounts.google.com') : null;
       const errorText = (() => {
@@ -118,7 +122,7 @@ export class GoogleClient {
       redirect_uri: this.config.googleRedirectUri,
       grant_type: 'authorization_code',
     });
-    const response = await this.fetch(TOKEN_URL, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body });
+    const response = await this.fetch(TOKEN_URL, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body, signal: timeout(JSON_TIMEOUT) });
     const data = await readJson(response);
     if (!response.ok || !data.access_token) throw new GoogleError(data.error_description || data.error || 'Google sign-in could not complete.', 502, 'oauth_exchange');
     return data;
@@ -132,7 +136,7 @@ export class GoogleClient {
       client_secret: this.config.googleClientSecret,
       grant_type: 'refresh_token',
     });
-    const response = await this.fetch(TOKEN_URL, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body });
+    const response = await this.fetch(TOKEN_URL, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body, signal: timeout(JSON_TIMEOUT) });
     const data = await readJson(response);
     if (!response.ok || !data.access_token) {
       if (data.error === 'invalid_grant') throw new AuthExpiredError();
@@ -142,7 +146,7 @@ export class GoogleClient {
   }
 
   async fetchUserInfo(accessToken) {
-    const response = await this.fetch(USERINFO_URL, { headers: { Authorization: `Bearer ${accessToken}` } });
+    const response = await this.fetch(USERINFO_URL, { headers: { Authorization: `Bearer ${accessToken}` }, signal: timeout(JSON_TIMEOUT) });
     const data = await readJson(response);
     if (!response.ok || !data.email) throw new GoogleError('Could not read your Google profile.', 502, 'userinfo');
     return data;
@@ -176,7 +180,7 @@ export class GoogleClient {
 
   async driveRequest(token, url, options = {}) {
     const headers = { Authorization: `Bearer ${token}`, ...(options.headers || {}) };
-    const response = await this.fetch(url, { ...options, headers });
+    const response = await this.fetch(url, { ...options, headers, signal: options.signal || timeout(JSON_TIMEOUT) });
     const data = await readJson(response);
     if (!response.ok) {
       const message = data.error?.message || data.error_description || data.error || `Google Drive request failed (${response.status}).`;
@@ -230,9 +234,12 @@ export class GoogleClient {
     return this.withAccess(session, (token) => this.driveRequest(token, `${DRIVE_API}/${encodeURIComponent(fileId)}?fields=${encodeURIComponent(this.fileFields())}`));
   }
 
-  async download(session, fileId) {
+  async download(session, fileId, { signal = null } = {}) {
     return this.withAccess(session, async (token) => {
-      const response = await this.fetch(`${DRIVE_API}/${encodeURIComponent(fileId)}?alt=media`, { headers: { Authorization: `Bearer ${token}` } });
+      const response = await this.fetch(`${DRIVE_API}/${encodeURIComponent(fileId)}?alt=media`, {
+        headers: { Authorization: `Bearer ${token}` },
+        signal: signal || timeout(UPLOAD_TIMEOUT),
+      });
       if (!response.ok) {
         const data = await readJson(response);
         throw new GoogleError(data.error?.message || 'Could not download that Drive file.', response.status === 404 ? 404 : 502, 'drive_download');
@@ -241,41 +248,115 @@ export class GoogleClient {
     });
   }
 
-  async saveFile(session, { name, mime = 'application/octet-stream', bytes, driveId = null }) {
+  // Streams the incoming request straight to Google Drive with the resumable protocol.
+  // Memory stays bounded to one chunk per active save; the full file never sits in RAM.
+  async saveStream(session, { name, mime = 'application/octet-stream', total, driveId = null, body }) {
     const folderId = await this.ensureFolder(session);
-    return this.withAccess(session, async (token) => {
-      let id = driveId;
-      if (id) {
-        // Update bytes of an existing file without changing its Drive identity.
-        const response = await this.fetch(`${DRIVE_UPLOAD}/${encodeURIComponent(id)}?uploadType=media`, {
-          method: 'PATCH',
-          headers: { Authorization: `Bearer ${token}`, 'Content-Type': mime },
-          body: bytes,
-        });
-        if (!response.ok) {
-          const data = await readJson(response);
-          throw new GoogleError(data.error?.message || 'Could not update Google Drive file.', 502, 'drive_update');
-        }
-        const meta = await this.driveRequest(token, `${DRIVE_API}/${encodeURIComponent(id)}?fields=${encodeURIComponent(this.fileFields())}`);
-        return meta;
-      }
-      const created = await this.driveRequest(token, DRIVE_API, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: this.safeName(name), parents: [folderId], mimeType: mime }),
-      });
-      id = created.id;
-      const response = await this.fetch(`${DRIVE_UPLOAD}/${encodeURIComponent(id)}?uploadType=media`, {
-        method: 'PATCH',
-        headers: { Authorization: `Bearer ${token}`, 'Content-Type': mime },
-        body: bytes,
-      });
-      if (!response.ok) {
-        const data = await readJson(response);
-        throw new GoogleError(data.error?.message || 'Could not upload bytes to Google Drive.', 502, 'drive_upload');
-      }
-      return this.driveRequest(token, `${DRIVE_API}/${encodeURIComponent(id)}?fields=${encodeURIComponent(this.fileFields())}`);
+    const token = await this.accessTokenFor(session);
+    const fields = encodeURIComponent(this.fileFields());
+    const baseHeaders = {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json; charset=UTF-8',
+      'X-Upload-Content-Type': mime,
+      'X-Upload-Content-Length': String(total),
+    };
+    const initUrl = driveId
+      ? `${DRIVE_UPLOAD}/${encodeURIComponent(driveId)}?uploadType=resumable&fields=${fields}`
+      : `${DRIVE_UPLOAD}?uploadType=resumable&fields=${fields}`;
+    const initBody = driveId
+      ? { name: this.safeName(name), mimeType: mime }
+      : { name: this.safeName(name), parents: [folderId], mimeType: mime };
+    const init = await this.fetch(initUrl, {
+      method: driveId ? 'PATCH' : 'POST',
+      headers: baseHeaders,
+      body: JSON.stringify(initBody),
+      signal: timeout(JSON_TIMEOUT),
     });
+    if (!init.ok) {
+      const data = await readJson(init);
+      throw new GoogleError(data.error?.message || 'Could not start the Google Drive upload.', init.status === 401 ? 401 : 502, 'drive_upload');
+    }
+    const sessionUrl = init.headers.get('location');
+    if (!sessionUrl) throw new GoogleError('Google Drive did not return an upload session.', 502, 'drive_upload');
+    await init.arrayBuffer().catch(() => {});
+
+    const chunkSize = Math.max(1, Number(this.config.uploadChunkBytes) || 8 * 1024 * 1024);
+    let sent = 0;
+    let buffered = [];
+    let bufferedBytes = 0;
+    let completed = null;
+
+    const sendChunk = async (chunk) => {
+      if (!chunk.length) return;
+      const start = sent;
+      const end = sent + chunk.length - 1;
+      sent += chunk.length;
+      const response = await this.fetch(sessionUrl, {
+        method: 'PUT',
+        headers: { 'Content-Length': String(chunk.length), 'Content-Range': `bytes ${start}-${end}/${total}` },
+        body: chunk,
+        redirect: 'manual',
+        signal: timeout(UPLOAD_TIMEOUT),
+      });
+      if (response.status === 308) {
+        await response.arrayBuffer().catch(() => {});
+        return;
+      }
+      if (response.status === 200 || response.status === 201) {
+        completed = response;
+        return;
+      }
+      const data = await readJson(response);
+      throw new GoogleError(data.error?.message || `Google Drive upload failed (${response.status}).`, response.status === 401 ? 401 : 502, 'drive_upload');
+    };
+
+    try {
+      for await (const part of body) {
+        const buf = Buffer.isBuffer(part) ? part : Buffer.from(part);
+        if (sent + bufferedBytes + buf.length > total) {
+          throw Object.assign(new Error('Upload exceeded Content-Length.'), { status: 400 });
+        }
+        buffered.push(buf);
+        bufferedBytes += buf.length;
+        if (bufferedBytes >= chunkSize) {
+          let merged = Buffer.concat(buffered, bufferedBytes);
+          buffered = [];
+          bufferedBytes = 0;
+          while (merged.length >= chunkSize) {
+            const piece = merged.subarray(0, chunkSize);
+            merged = merged.subarray(chunkSize);
+            await sendChunk(Buffer.from(piece));
+          }
+          if (merged.length > 0) {
+            buffered.push(merged);
+            bufferedBytes = merged.length;
+          }
+        }
+      }
+      if (sent + bufferedBytes < total) {
+        throw Object.assign(new Error('Upload ended before Content-Length bytes were received.'), { status: 400 });
+      }
+      if (bufferedBytes > 0) {
+        const merged = Buffer.concat(buffered, bufferedBytes);
+        buffered = [];
+        bufferedBytes = 0;
+        await sendChunk(merged);
+      }
+      if (sent !== total) throw Object.assign(new Error('Upload size did not match Content-Length.'), { status: 400 });
+      if (!completed) throw new GoogleError('Google Drive did not confirm the upload.', 502, 'drive_upload');
+      let meta = null;
+      try { meta = await completed.json(); } catch {}
+      const id = meta?.id || driveId;
+      if (!id) throw new GoogleError('Google Drive upload did not return a file id.', 502, 'drive_upload');
+      if (!meta || !meta.name) {
+        meta = await this.driveRequest(token, `${DRIVE_API}/${encodeURIComponent(id)}?fields=${fields}`);
+      }
+      return meta;
+    } catch (error) {
+      if (error instanceof AuthExpiredError || error instanceof GoogleError) throw error;
+      if (error?.status === 400) throw error;
+      throw new GoogleError('The upload was interrupted or Google Drive rejected it. Please try again.', 400, 'upload_interrupted');
+    }
   }
 
   safeName(name) {

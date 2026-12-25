@@ -3,7 +3,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
+import { execFileSync } from 'node:child_process';
 import { createConfig } from './config.js';
 import {
   createSession, readSession, writeSession, clearSession, setOAuthState, readOAuthState, clearOAuthState, safeEqual,
@@ -27,6 +29,8 @@ const APP_META = {
 };
 
 const APP_ORDER = Object.keys(APP_META);
+const KNOWN_BRIDGE_APPS = new Set(['pdfcraft', 'wordcraft', 'gridcraft', 'deckcraft', 'lightcraft', 'figcraft', 'filmcraft', 'cadcraft']);
+const ICON_EXTS = ['png', 'svg', 'webp'];
 
 const p = (value) => String(value ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const encodeHeaderName = (name) => encodeURIComponent(String(name || 'Untitled'));
@@ -43,6 +47,11 @@ function extOf(name) {
 export function createApp(overrides = {}) {
   const config = createConfig(overrides);
   const google = new GoogleClient(config, overrides.fetchImpl || fetch);
+  const commit = (() => {
+    try { return execFileSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: config.rootDir, timeout: 2000, stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim(); }
+    catch { return 'unknown'; }
+  })();
+  let activeUploads = 0;
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
@@ -89,6 +98,26 @@ export function createApp(overrides = {}) {
 
   app.use(express.json({ limit: '2mb' }));
 
+  function detectBridgeSupport(appId, appDir) {
+    const hosting = path.join(appDir, 'HOSTING.md');
+    if (fs.existsSync(hosting)) {
+      try {
+        const text = fs.readFileSync(hosting, 'utf8');
+        if (/host=parent/i.test(text)) return true;
+        if (/Embedding in a page|no server-side document storage|Save and Export \(browser downloads\)|save\/download/i.test(text)) return false;
+      } catch {}
+    }
+    return KNOWN_BRIDGE_APPS.has(appId);
+  }
+
+  function localIconUrl(appId) {
+    for (const ext of ICON_EXTS) {
+      const file = path.join(config.publicDir, 'app-icons', `${appId}.${ext}`);
+      if (fs.existsSync(file)) return `/app-icons/${appId}.${ext}`;
+    }
+    return null;
+  }
+
   function loadApps() {
     const manifestPath = path.join(config.staticDir, 'apps', 'manifest.json');
     let manifest = { updatedAt: null, source: 'storytold ArtCraft web releases', apps: [] };
@@ -101,6 +130,7 @@ export function createApp(overrides = {}) {
       const meta = APP_META[raw.id] || { extensions: [], category: 'Creative' };
       const appDir = path.join(config.staticDir, 'apps', raw.id);
       if (!fs.existsSync(appDir)) continue;
+      const localIcon = localIconUrl(raw.id);
       apps.push({
         id: raw.id,
         name: raw.name || (raw.id[0].toUpperCase() + raw.id.slice(1)),
@@ -110,8 +140,10 @@ export function createApp(overrides = {}) {
         category: meta.category,
         extensions: meta.extensions || [],
         icon: raw.icon || '',
-        iconUrl: raw.icon ? `/apps/${raw.id}/${raw.icon}` : null,
+        iconUrl: localIcon || (raw.icon ? `/apps/${raw.id}/${raw.icon}` : null),
         url: `/apps/${raw.id}/`,
+        supportsDriveBridge: detectBridgeSupport(raw.id, appDir),
+        sizeBytes: Number(raw.sizeBytes || 0),
       });
     }
     const order = (app) => {
@@ -136,6 +168,7 @@ export function createApp(overrides = {}) {
       webViewLink: file.webViewLink || (file.id ? `https://drive.google.com/file/d/${file.id}/view` : ''),
       appId: match?.id || null,
       appName: match?.name || null,
+      appBridge: match ? Boolean(match.supportsDriveBridge) : null,
       iconUrl: match?.iconUrl || null,
       ext,
     };
@@ -164,7 +197,33 @@ export function createApp(overrides = {}) {
     return res.status(500).json({ error: 'Something went wrong. Please try again.' });
   };
 
-  app.get('/api/health', (req, res) => res.json({ ok: true, service: 'artcraft-host', time: new Date().toISOString() }));
+  const uploadWaiters = [];
+  function acquireUploadSlot() {
+    if (activeUploads < config.maxConcurrentUploads) {
+      activeUploads += 1;
+      return Promise.resolve();
+    }
+    if (uploadWaiters.length >= config.maxQueuedUploads) {
+      return Promise.reject(Object.assign(new Error('The server is busy saving large files right now. Please try again in a moment.'), { status: 429 }));
+    }
+    return new Promise((resolve, reject) => uploadWaiters.push({ resolve, reject }));
+  }
+  function releaseUploadSlot() {
+    const next = uploadWaiters.shift();
+    if (next) next.resolve();
+    else activeUploads = Math.max(0, activeUploads - 1);
+  }
+
+  app.get('/api/health', (req, res) => res.json({
+    ok: true,
+    service: 'artcraft-host',
+    time: new Date().toISOString(),
+    commit,
+    apps: loadApps().apps.length,
+    memoryMb: Math.round(process.memoryUsage().rss / 1048576),
+    activeUploads,
+    queuedUploads: uploadWaiters.length,
+  }));
 
   app.get('/api/me', async (req, res) => {
     const session = readSession(req, config);
@@ -246,9 +305,11 @@ export function createApp(overrides = {}) {
   app.get('/api/drive/file/:id', requireSession, async (req, res) => {
     const id = String(req.params.id || '');
     if (!validDriveId(id)) return res.status(400).json({ error: 'Invalid file id.' });
+    const controller = new AbortController();
+    res.on('close', () => { if (!res.writableEnded) controller.abort(); });
     try {
       const meta = await google.fileMeta(req.session, id);
-      const download = await google.download(req.session, id);
+      const download = await google.download(req.session, id, { signal: controller.signal });
       const name = sanitizeFileName(meta.name || 'file');
       res.setHeader('Content-Type', /^[\w.+-]+\/[\w.+-]+$/.test(meta.mimeType || '') ? meta.mimeType : 'application/octet-stream');
       res.setHeader('X-File-Name', encodeHeaderName(name));
@@ -257,26 +318,41 @@ export function createApp(overrides = {}) {
       const mode = req.query.download === '1' ? 'attachment' : 'inline';
       res.setHeader('Content-Disposition', `${mode}; filename="${name.replace(/[^\x20-\x7E]/g, '_')}"; filename*=UTF-8''${encodeURIComponent(name)}`);
       if (meta.size) res.setHeader('Content-Length', String(meta.size));
-      Readable.fromWeb(download.body).pipe(res);
-    } catch (error) { authError(res, error); }
+      await pipeline(Readable.fromWeb(download.body), res);
+    } catch (error) {
+      if (res.headersSent) { try { res.destroy(); } catch {} return; }
+      authError(res, error);
+    }
   });
 
-  app.post('/api/drive/save', requireSession, requireCsrf, express.raw({ type: () => true, limit: config.maxUploadBytes }), async (req, res) => {
+  app.post('/api/drive/save', requireSession, requireCsrf, async (req, res) => {
+    const lengthHeader = req.headers['content-length'];
+    const total = Number(lengthHeader);
+    if (!lengthHeader || !Number.isFinite(total) || total <= 0) {
+      return res.status(411).json({ error: 'A Content-Length is required when saving to Google Drive.' });
+    }
+    if (total > config.maxUploadBytes) {
+      return res.status(413).json({ error: `File is too large. The save limit is ${Math.round(config.maxUploadBytes / 1048576)} MB.` });
+    }
+    const name = sanitizeFileName(decodeHeaderName(req.headers['x-file-name']));
+    const headerMime = String(req.headers['x-file-mime'] || '');
+    const mime = /^[\w.+-]+\/[\w.+-]+$/.test(headerMime) ? headerMime : 'application/octet-stream';
+    const mode = ['save', 'saveAs', 'export'].includes(String(req.headers['x-save-mode'])) ? String(req.headers['x-save-mode']) : 'save';
+    const headerDriveId = String(req.headers['x-drive-id'] || '');
+    const driveId = mode === 'save' && validDriveId(headerDriveId) ? headerDriveId : null;
+    let acquired = false;
     try {
-      const bytes = Buffer.isBuffer(req.body) ? req.body : null;
-      if (!bytes) return res.status(400).json({ error: 'File contents are required.' });
-      if (bytes.length > config.maxUploadBytes) return res.status(413).json({ error: 'File is too large for the upload limit.' });
-      const name = sanitizeFileName(decodeHeaderName(req.headers['x-file-name']));
-      const headerMime = String(req.headers['x-file-mime'] || '');
-      const mime = /^[\w.+-]+\/[\w.+-]+$/.test(headerMime) ? headerMime : 'application/octet-stream';
-      const mode = ['save', 'saveAs', 'export'].includes(String(req.headers['x-save-mode'])) ? String(req.headers['x-save-mode']) : 'save';
-      const headerDriveId = String(req.headers['x-drive-id'] || '');
-      const driveId = mode === 'save' && validDriveId(headerDriveId) ? headerDriveId : null;
-      const file = await google.saveFile(req.session, { name, mime, bytes, driveId });
+      await acquireUploadSlot();
+      acquired = true;
+      const file = await google.saveStream(req.session, { name, mime, total, driveId, body: req });
       res.json({ file: enrichFile(file), mode });
     } catch (error) {
-      if (error?.type === 'entity.too.large') return res.status(413).json({ error: 'File is too large for the upload limit.' });
+      if (res.headersSent) return;
+      if (error?.status >= 400 && error?.status < 500) return res.status(error.status).json({ error: error.message });
       authError(res, error);
+    } finally {
+      if (acquired) releaseUploadSlot();
+      if (!req.complete) req.resume();
     }
   });
 
@@ -336,7 +412,23 @@ export function createApp(overrides = {}) {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const { app, config } = createApp();
-  app.listen(config.port, config.host, () => {
+  const server = app.listen(config.port, config.host, () => {
     console.log(`ArtCraft host running at http://${config.host}:${config.port}`);
+  });
+  server.requestTimeout = 15 * 60_000;
+  server.headersTimeout = 65_000;
+  server.keepAliveTimeout = 60_000;
+  server.on('clientError', (error, socket) => {
+    try { socket.end('HTTP/1.1 400 Bad Request\r\n\r\n'); } catch {}
+  });
+  const shutdown = (signal) => {
+    console.log(`ArtCraft host received ${signal}, closing listener`);
+    server.close(() => process.exit(0));
+    setTimeout(() => process.exit(0), 5000).unref();
+  };
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+  process.on('SIGINT', () => shutdown('SIGINT'));
+  process.on('unhandledRejection', (reason) => {
+    console.error('[artcraft host] unhandled rejection:', reason?.message || reason);
   });
 }

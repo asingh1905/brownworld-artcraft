@@ -28,7 +28,7 @@ for app in "${APPS[@]}"; do
   dest_link="$ROOT/static/apps/$app"
   info=$(api_get "https://api.github.com/repos/storytold/$app/releases/latest")
   tag=$(printf '%s' "$info" | python3 -c "import sys,json; print(json.load(sys.stdin).get('tag_name',''))" 2>/dev/null || true)
-  url=$(printf '%s' "$info" | python3 -c "import sys,json; d=json.load(sys.stdin); a=[x for x in d.get('assets',[]) if x['name'].startswith('$app-web-') and x['name'].endswith('.zip')]; print(a[0]['browser_download_url'] if a else '')" 2>/dev/null || true)
+  url=$(printf '%s' "$info" | python3 -c "import sys,json,re; d=json.load(sys.stdin); assets=[x for x in d.get('assets',[]) if x['name'].lower().endswith('.zip')]; web=[a for a in assets if re.search(r'(^|[-_.])web([-_.]|$)', a['name'].lower())]; pick=web or [a for a in assets if '$app' in a['name'].lower() and not re.search(r'cli|symbols|source|windows|macos|linux|freebsd', a['name'].lower())]; print((pick or assets)[0]['browser_download_url'] if (pick or assets) else '')" 2>/dev/null || true)
   if [ -z "$tag" ] || [ -z "$url" ]; then
     if [ -L "$dest_link" ]; then log "$app: release metadata unavailable — keeping installed $(cat "$(readlink -f "$dest_link")/.version" 2>/dev/null || echo '?')"; else log "$app: no web release available"; fi
     continue
@@ -50,8 +50,10 @@ for app in "${APPS[@]}"; do
   mkdir -p "$ROOT/releases/$app"
   tmp=$(mktemp -d "$ROOT/releases/$app/.extract.XXXXXX")
   if ! unzip -q -o "$zip" -d "$tmp"; then log "$app: unzip failed"; rm -rf "$tmp"; continue; fi
-  inner=$(find "$tmp" -mindepth 1 -maxdepth 1 -type d | head -1); [ -n "$inner" ] || inner="$tmp"
-  [ -f "$inner/index.html" ] || { log "$app: bad archive"; rm -rf "$tmp"; continue; }
+  # Adapt to flat zips or nested folders: locate index.html anywhere up to 4 levels deep.
+  index_path=$(find "$tmp" -maxdepth 4 -type f -name 'index.html' | head -1)
+  [ -n "$index_path" ] || { log "$app: bad archive (no index.html)"; rm -rf "$tmp"; continue; }
+  inner=$(dirname "$index_path")
   rm -rf "$dest"; mkdir -p "$dest"
   cp -a "$inner"/. "$dest"/
   printf '%s' "$ver" > "$dest/.version"
@@ -93,11 +95,12 @@ for link in sorted(apps_dir.iterdir()):
         text = idx.read_text(errors='ignore')
         m = re.search(r'<title>(.*?)</title>', text, re.I | re.S)
         if m: title = html.unescape(m.group(1)).strip() or title
-        m = re.search(r'<link[^>]+rel=["\'](?:icon|shortcut icon)["\'][^>]+href=["\']\./([^"\']+)', text, re.I)
-        if m: icon = m.group(1)
+        m = re.search(r'<link[^>]+rel=["\'](?:icon|shortcut icon)["\'][^>]+href=["\']\.?/?([^"\']+)', text, re.I)
+        if m and (dest / m.group(1)).exists(): icon = m.group(1)
         elif not icon:
-            ico = next((p.name for p in dest.iterdir() if p.suffix.lower() == '.ico'), '')
-            icon = ico
+            ico_file = next((p for p in dest.rglob('*') if p.is_file() and (p.name.lower().startswith('favicon.') or p.suffix.lower() == '.ico')), None)
+            if ico_file: icon = ico_file.relative_to(dest).as_posix()
+    size_bytes = sum(p.stat().st_size for p in dest.rglob('*') if p.is_file())
     desc = old_desc.get(app, '')
     if not desc:
         try:
@@ -105,7 +108,7 @@ for link in sorted(apps_dir.iterdir()):
             desc = r.stdout.strip() if r.returncode == 0 else ''
         except Exception:
             desc = ''
-    apps.append({'id': app, 'name': title, 'version': version, 'tag': tag, 'description': desc, 'icon': icon, 'url': f'/apps/{app}/'})
+    apps.append({'id': app, 'name': title, 'version': version, 'tag': tag, 'description': desc, 'icon': icon, 'sizeBytes': size_bytes, 'url': f'/apps/{app}/'})
 out = {'updatedAt': datetime.datetime.now(datetime.timezone.utc).isoformat(), 'source': 'storytold ArtCraft web releases', 'apps': apps}
 manifest_path.write_text(json.dumps(out, indent=2))
 print('upstream manifest:', len(apps), 'apps')

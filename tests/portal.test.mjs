@@ -9,9 +9,15 @@ const ROOT = path.resolve(import.meta.dirname, '..');
 
 function mockGoogle({ probeReady = true } = {}) {
   const files = new Map();
+  const sessions = new Map();
   const calls = [];
+  const state = { slowUploadMs: 0 };
   let folder = null;
   let seq = 0;
+  const getHeader = (headers, name) => {
+    for (const key of Object.keys(headers || {})) if (key.toLowerCase() === name.toLowerCase()) return headers[key];
+    return undefined;
+  };
   const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } });
   const meta = (id) => {
     const f = files.get(id);
@@ -80,21 +86,56 @@ function mockGoogle({ probeReady = true } = {}) {
         return new Response(null, { status: 204 });
       }
     }
-    if (href.startsWith('https://www.googleapis.com/upload/drive/v3/files/')) {
+    if (href.startsWith('https://www.googleapis.com/upload/drive/v3/files')) {
       const u = new URL(href);
-      const id = u.pathname.split('/').pop();
+      if (u.searchParams.get('uploadType') === 'resumable') {
+        const total = Number(getHeader(options.headers, 'x-upload-content-length') || 0);
+        const mime = getHeader(options.headers, 'x-upload-content-type') || 'application/octet-stream';
+        if (method === 'POST') {
+          const data = JSON.parse(options.body || '{}');
+          seq += 1;
+          const id = `drive-file-${seq}`;
+          files.set(id, { id, name: data.name, mime, bytes: Buffer.alloc(0), modified: new Date().toISOString() });
+          sessions.set(id, { total });
+          return new Response(null, { status: 200, headers: { Location: `https://www.googleapis.com/upload-session/${id}` } });
+        }
+        if (method === 'PATCH') {
+          const id = u.pathname.split('/').pop();
+          const f = files.get(id);
+          if (!f) return json({ error: { message: 'Not found' } }, 404);
+          const data = JSON.parse(options.body || '{}');
+          if (data.name) f.name = data.name;
+          if (data.mimeType) f.mime = data.mimeType;
+          f.bytes = Buffer.alloc(0);
+          f.modified = new Date().toISOString();
+          sessions.set(id, { total });
+          return new Response(null, { status: 200, headers: { Location: `https://www.googleapis.com/upload-session/${id}` } });
+        }
+      }
+    }
+    if (href.startsWith('https://www.googleapis.com/upload-session/')) {
+      const id = href.split('/').pop();
       const f = files.get(id);
       if (!f) return json({ error: { message: 'Not found' } }, 404);
-      f.bytes = Buffer.isBuffer(options.body) ? Buffer.from(options.body) : Buffer.from(String(options.body || ''));
+      if (state.slowUploadMs > 0) await new Promise((resolve) => setTimeout(resolve, state.slowUploadMs));
+      const range = String(getHeader(options.headers, 'content-range') || '');
+      const match = /bytes (\d+)-(\d+)\/(\d+|\*)/.exec(range);
+      if (!match) return json({ error: { message: `Bad Content-Range: ${range}` } }, 400);
+      const chunk = Buffer.isBuffer(options.body) ? Buffer.from(options.body) : Buffer.from(String(options.body || ''));
+      f.bytes = Buffer.concat([f.bytes, chunk]);
       f.modified = new Date().toISOString();
-      return json({ id, name: f.name });
+      const end = Number(match[2]);
+      const total = Number(match[3]);
+      if (match[3] === '*' || end + 1 < total) return new Response(null, { status: 308 });
+      return json(meta(id));
     }
     return json({ error: { message: `Unexpected mock URL ${method} ${href}` } }, 500);
   };
-  function revokeRefreshTokens() {
-    // Force the service to refresh by expiring cached access tokens in the app instance (test sets config).
-  }
-  return { fetchImpl, calls, files, get folder() { return folder; }, revokeRefreshTokens };
+  return {
+    fetchImpl, calls, files, get folder() { return folder; },
+    set slowUploadMs(value) { state.slowUploadMs = value; },
+    get slowUploadMs() { return state.slowUploadMs; },
+  };
 }
 
 function setupStatic(tmp, apps = [
@@ -108,12 +149,13 @@ function setupStatic(tmp, apps = [
     fs.mkdirSync(path.join(appsDir, app.id), { recursive: true });
     fs.writeFileSync(path.join(appsDir, app.id, 'index.html'), `<title>${app.name}</title>`);
     if (app.icon) fs.writeFileSync(path.join(appsDir, app.id, app.icon), 'ico');
+    if (app.hosting) fs.writeFileSync(path.join(appsDir, app.id, 'HOSTING.md'), app.hosting);
   }
   fs.writeFileSync(path.join(appsDir, 'manifest.json'), JSON.stringify({ updatedAt: new Date().toISOString(), source: 'test', apps }));
   return staticDir;
 }
 
-async function startPortal({ probeReady = true, maxUploadBytes, credentials = true, staticApps } = {}) {
+async function startPortal({ probeReady = true, maxUploadBytes, credentials = true, staticApps, ...extra } = {}) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'artcraft-portal-test-'));
   const mock = mockGoogle({ probeReady });
   const staticDir = setupStatic(tmp, staticApps);
@@ -129,6 +171,7 @@ async function startPortal({ probeReady = true, maxUploadBytes, credentials = tr
     googleClientSecret: credentials ? 'client-secret' : '',
     fetchImpl: mock.fetchImpl,
     ...(maxUploadBytes ? { maxUploadBytes } : {}),
+    ...extra,
   });
   const server = instance.app.listen(0, '127.0.0.1');
   await new Promise((resolve) => server.once('listening', resolve));
@@ -198,7 +241,8 @@ test('portal serves dynamic manifest apps and strict portal headers', async (t) 
   assert.equal(apps.status, 200);
   assert.deepEqual(apps.data.apps.map((a) => a.id), ['wordcraft', 'gridcraft']);
   assert.equal(apps.data.apps[0].version, '0.22.0');
-  assert.equal(apps.data.apps[0].iconUrl, '/apps/wordcraft/wordcraft.ico');
+  assert.equal(apps.data.apps[0].iconUrl, '/app-icons/wordcraft.png');
+  assert.equal(apps.data.apps[0].supportsDriveBridge, true);
   assert.ok(apps.data.apps[0].extensions.includes('docx'));
   const home = await fetch(`${s.base}/`);
   assert.equal(home.status, 200);
@@ -318,4 +362,54 @@ test('Drive call rejects invalid ids and requires auth', async (t) => {
   assert.ok([401, 404].includes((await c.req('/api/drive/file/../../etc/passwd')).status));
   const signed = await signIn(s.base);
   assert.equal((await signed.req('/api/drive/file/..%2F..%2Fetc%2Fpasswd')).status, 400);
+});
+
+test('capability detection, official logos and size metadata adapt to each release', async (t) => {
+  const s = await startPortal({
+    staticApps: [
+      { id: 'wordcraft', name: 'WordCraft', version: '1.0.0', description: 'Docs', icon: 'word.ico', sizeBytes: 1234, hosting: '# Hosting\nA page framing WordCraft with `?host=parent` can receive saves.' },
+      { id: 'designcraft', name: 'DesignCraft', version: '2.0.0', description: 'Layout', hosting: '# Hosting\n## Embedding in a page\nSave and Export (browser downloads) are blocked without allow-downloads.' },
+      { id: 'mystery', name: 'Mystery', version: '3.0.0', description: 'Future app' },
+    ],
+  });
+  t.after(() => s.close());
+  const c = client(s.base);
+  const res = await c.req('/api/apps');
+  assert.equal(res.status, 200);
+  const apps = Object.fromEntries(res.data.apps.map((a) => [a.id, a]));
+  assert.equal(apps.wordcraft.supportsDriveBridge, true);
+  assert.equal(apps.designcraft.supportsDriveBridge, false);
+  assert.equal(apps.mystery.supportsDriveBridge, false);
+  assert.equal(apps.wordcraft.iconUrl, '/app-icons/wordcraft.png');
+  assert.equal(apps.designcraft.iconUrl, '/app-icons/designcraft.png');
+  assert.equal(apps.wordcraft.sizeBytes, 1234);
+  assert.equal(apps.mystery.iconUrl, null);
+});
+
+test('resumable save streams bounded chunks and upload queue rejects overload', async (t) => {
+  const s = await startPortal({ uploadChunkBytes: 128, maxConcurrentUploads: 1, maxQueuedUploads: 0 });
+  t.after(() => s.close());
+  const c = await signIn(s.base);
+  s.mock.slowUploadMs = 5;
+  const payload = Buffer.alloc(600, 7);
+  const saved = await c.req('/api/drive/save', { method: 'POST', headers: { 'X-File-Name': encodeURIComponent('Chunked.docx'), 'X-File-Mime': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'X-Save-Mode': 'save' }, body: payload });
+  assert.equal(saved.status, 200, JSON.stringify(saved.data));
+  const stored = s.mock.files.get(saved.data.file.id);
+  assert.equal(stored.bytes.length, 600);
+  assert.ok(stored.bytes.equals(payload));
+  const chunkCalls = s.mock.calls.filter((call) => call.method === 'PUT' && call.href.startsWith('https://www.googleapis.com/upload-session/'));
+  assert.equal(chunkCalls.length, 5);
+  assert.deepEqual(chunkCalls.map((call) => Number(call.headers['Content-Length'])), [128, 128, 128, 128, 88]);
+  assert.deepEqual(chunkCalls.map((call) => call.headers['Content-Range']), ['bytes 0-127/600', 'bytes 128-255/600', 'bytes 256-383/600', 'bytes 384-511/600', 'bytes 512-599/600']);
+  const leftover = fs.readdirSync(s.tmp).filter((n) => !['static', 'session.key'].includes(n));
+  assert.deepEqual(leftover, []);
+
+  s.mock.slowUploadMs = 200;
+  const headers = { 'X-File-Name': encodeURIComponent('Small.docx'), 'X-File-Mime': 'application/octet-stream', 'X-Save-Mode': 'save' };
+  const [first, second] = await Promise.all([
+    c.req('/api/drive/save', { method: 'POST', headers, body: Buffer.from('one') }),
+    c.req('/api/drive/save', { method: 'POST', headers, body: Buffer.from('two') }),
+  ]);
+  const statuses = [first.status, second.status].sort((a, b) => a - b);
+  assert.deepEqual(statuses, [200, 429]);
 });

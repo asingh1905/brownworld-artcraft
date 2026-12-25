@@ -9,10 +9,13 @@ User=ubuntu
 Group=ubuntu
 WorkingDirectory=/home/ubuntu/brownworld-artcraft
 EnvironmentFile=/home/ubuntu/brownworld-artcraft/.env
-ExecStart=/usr/bin/node --disable-warning=ExperimentalWarning /home/ubuntu/brownworld-artcraft/server/index.js
+ExecStart=/home/ubuntu/brownworld-artcraft/scripts/run_host.sh
 Restart=always
 RestartSec=3
+TimeoutStopSec=12
+MemoryHigh=512M
 MemoryMax=768M
+OOMScoreAdjust=300
 Nice=5
 NoNewPrivileges=true
 PrivateTmp=true

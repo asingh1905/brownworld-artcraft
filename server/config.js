@@ -109,6 +109,9 @@ export function createConfig(overrides = {}) {
     oauthCookie: overlaps(overrides.oauthCookie, 'artcraft_oauth'),
     sessionDays: Number(overrides.sessionDays ?? env.SESSION_DAYS ?? 60),
     maxUploadBytes: Number(overrides.maxUploadBytes ?? env.MAX_UPLOAD_BYTES ?? 268_435_456),
+    uploadChunkBytes: Number(overrides.uploadChunkBytes ?? env.UPLOAD_CHUNK_BYTES ?? 8 * 1024 * 1024),
+    maxConcurrentUploads: Number(overrides.maxConcurrentUploads ?? env.MAX_CONCURRENT_UPLOADS ?? 4),
+    maxQueuedUploads: Number(overrides.maxQueuedUploads ?? env.MAX_QUEUED_UPLOADS ?? 20),
     driveScope: 'https://www.googleapis.com/auth/drive.file',
     ...overrides,
   };
