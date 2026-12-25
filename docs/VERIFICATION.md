@@ -49,7 +49,7 @@ This validates host-mode bridge JS, streaming save route, auto-save, Drive libra
 - DesignCraft at 1440×1000: at 1 s host overlay visible with `Downloading DesignCraft…`, `1s`, `26.8 KB of ~118.8 MB loaded`, fill 5% (forces min 5% while bytes load); overlay hid after ~6.3 s when app removed its loader/set canvas size.
 - DesignCraft at 390×844: overlay visible same; mobile loader screenshot saved.
 - WordCraft at 390×844: opened, loader hid when app booted; workspace `scrollWidth === innerWidth` (390); Hide bar toggled `focus-mode` true and Show toolbar restored it.
-- Desktop workspace: full-screen button exists; Hide bar/Show toolbar verified via class + floating pill.
+- Desktop workspace: Fullscreen button clicked → `document.fullscreenElement` true and `focus-mode` true; exiting fullscreen restored bar (`focus-mode` false, bar display flex). Hide bar → focus-mode true + floating Show toolbar visible; Show toolbar clicked → focus-mode false. Both tested live in browser at 390×844.
 
 ## Mobile layout (390×844)
 
@@ -77,7 +77,8 @@ PdfCraft, WordCraft, GridCraft, DeckCraft, LightCraft, DesignCraft, FigCraft, Ef
   lightcraft: installed 0.24.0
   ```
   `/home/ubuntu/artcraft-suite/static/apps/lightcraft/.version` = `0.24.0`; manifest reports LightCraft 0.24.0 (previously 0.23.0).
-- Host repo updater: real remote-only commit proof recorded in [AUTOUPDATE_PROOF.md](AUTOUPDATE_PROOF.md).
+- Host repo updater (real remote-only commit proof): host started serving at commit `eb06f2e…`; proof commit `2e7555092d8eef96e73ef0a7b04500fcdf992c19` was created from a separate clone and pushed; `artcraft-host-updater.service` logged `host update eb06f2e… -> 2e75550…` and `host updated and healthy at 2e75550…`; server `git HEAD` = `2e75550…`; `docs/AUTOUPDATE_PROOF.md` (absent before) existed on server afterwards; `/api/health` returned `commit:"2e75550"`, `apps:13`, `memoryMb:57–67`, `activeUploads:0`, `queuedUploads:0`; root, `/apps/deckcraft/` stayed 200; service active. Recorded in [AUTOUPDATE_PROOF.md](AUTOUPDATE_PROOF.md).
+- Service isolation observed via `systemctl show`: `MemoryHigh=536870912` (512 M), `MemoryMax=805306368` (768 M), `OOMScoreAdjust=300`, `Restart=always`, `ExecStart=/home/ubuntu/brownworld-artcraft/scripts/run_host.sh`.
 
 ## Google consent gap (honest)
 

@@ -152,7 +152,7 @@ This verifies the host bridge, streaming save route, auto-save, Drive list and o
 - For very large public audiences (thousands+ simultaneous cold downloads), put the `/apps/` static route behind a CDN / multiple Nginx/Node hosts; the host is stateless (cookie-only), so it scales horizontally. This portal test suite verifies chunked saves + queue rejection (1 active + 429 overflow) and mocked Drive flows; a real 1,000-user load test has **not** been run and is not claimed.
 
 ### Good to know for heavy editors
-- First open downloads the app; repeated opens use immutable hashed cache. Frames/pages/caches persist in the browser while editing.
+- First open downloads the app; repeated opens use immutable hashed cache. The open app and browser cache stay available while editing.
 - Large projects: saves stream rather than memory-spike, but each save still needs a working connection to Google and counts against the 256 MB default cap per file.
 - If you use a 100+ MB video export in an app whose upstream build has no Drive bridge (e.g. FilmCraft **does** have a bridge; PhotoCraft does not), use the device-save + Upload helper/Drive upload; export sizes are limited by browser/Drive memory.
 
@@ -182,7 +182,7 @@ Two systemd timers (both active; tested):
 - Starts the service via `scripts/run_host.sh`, which reads `package.json` `main` (or `scripts.start`) — if the repo code structure or entrypoint changes, update `package.json` in the repo and the unit still works without editing systemd.
 - Polls `http://127.0.0.1:$PORT/api/health` (reads `PORT` from `.env`) up to 10 attempts. If unhealthy, it **automatically rolls back** to the previous commit, reinstalls, restarts and health-checks again.
 - `.env`, `data/` and `/home/ubuntu/artcraft-suite` are outside Git/ignored, so credentials and official apps survive updates.
-- Proof: after pushing new commits, the server pulled a remote-only commit via `artcraft-host-updater.service`, restarted, and `/api/health` changed to that commit — recorded in [`docs/AUTOUPDATE_PROOF.md`](docs/AUTOUPDATE_PROOF.md) (committed from a separate clone so the pull path is the real remote path).
+- Proof: after pushing new commits, the server pulled a remote-only commit **`2e75550`** via `artcraft-host-updater.service`; journal showed `host update eb06f2e… -> 2e75550…` then `host updated and healthy at 2e75550…`; `/api/health` switched to `commit:"2e75550"`, the pull-only file `docs/AUTOUPDATE_PROOF.md` appeared on the server, and `/`, `/apps/deckcraft/` stayed 200. Recorded in [`docs/AUTOUPDATE_PROOF.md`](docs/AUTOUPDATE_PROOF.md) (committed from a separate clone so the pull path is the real remote path).
 
 If upstream changes an app id/extension, update `APP_META` (file-type routing) and the `APPS` list; bridge capability still auto-detects from `HOSTING.md`, icons/sizes/versions rebuild from disk. Structural changes in this host repo are handled by the launcher/health-rollback; if the public API contract changes intentionally, rollback guards against unfinished mistakes.
 

@@ -35,7 +35,7 @@ Fetched from upstream repository icon assets and normalized to 128px PNG or SVG 
 - `figcraft.png` ← `storytold/figcraft: assets/app-icon/figcraft-1024.png`
 - `cadcraft.png` ← `storytold/cadcraft: assets/app-icon/cadcraft-1024.png`
 - `effectcraft.svg` ← `storytold/effectcraft: apps/effectcraft-web/web/favicon.svg`
-- `filmcraft.png` ← `storytold/filmcraft: assets/app-icon/filmcraft` / web favicon (normalized)
+- `filmcraft.png` ← `storytold/filmcraft: apps/filmcraft-web/web/favicon.png`
 - `soundcraft.svg` ← `storytold/soundcraft: assets/app-icon/icon.svg`
 
 Upstream app icons are part of those MIT/Apache-2.0 projects and are used for identification of the unmodified hosted apps. The host bridge contract is [`storytold/craft-libs` `craft-web-host`](https://github.com/storytold/craft-libs/tree/main/crates/web-host) (MIT OR Apache-2.0).

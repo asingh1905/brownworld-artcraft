@@ -11,3 +11,16 @@ This file was added from a **separate clone** of `asingh1905/brownworld-artcraft
 - If a future commit breaks `/api/health`, `scripts/self_update.sh` rolls back to the previous commit automatically and restarts; `.env` and `/home/ubuntu/artcraft-suite` are untouched by the reset.
 
 This is a real pull-path proof for the host repo, paired with the upstream LightCraft 0.23.0 → 0.24.0 auto-update recorded in systemd journal.
+
+## Observed result (after this proof commit was pushed)
+
+- `artcraft-host-updater.service` journal:
+  - `host update eb06f2e4b8394be1bc0abd3616ccae1efc393292 -> 2e7555092d8eef96e73ef0a7b04500fcdf992c19`
+  - `host updated and healthy at 2e7555092d8eef96e73ef0a7b04500fcdf992c19`
+  - systemd `Result=success`, `ExecMainStatus=0`
+- Host server `/home/ubuntu/brownworld-artcraft`:
+  - `git HEAD` = `2e7555092d8eef96e73ef0a7b04500fcdf992c19`
+  - this proof file exists only after the pull
+  - `/api/health` = `{ok:true, commit:"2e75550", apps:13, memoryMb:57, activeUploads:0, queuedUploads:0}` (memory 57–67 MB observed)
+  - `/`, `/apps/deckcraft/` returned 200; `brownworld-artcraft.service` active
+  - OAuth remained `oauthReady:true`; `.env` and `/home/ubuntu/artcraft-suite` untouched.
