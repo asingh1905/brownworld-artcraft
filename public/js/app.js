@@ -5,14 +5,30 @@ const state = {
   appsUpdatedAt: null,
   appsSource: '',
   appFilter: 'all',
-  drive: { files: [], folder: null, loaded: false, loading: false, error: '' },
+  drive: { files: [], folder: null, loaded: false, loading: false, loadingMore: false, error: '', nextPageToken: null, truncated: false },
   workspace: null,
   probeTimer: null,
+  probeAttempts: 0,
   toastTimer: null,
 };
 
 const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 const initials = (name) => String(name || 'A').trim().split(/\s+/).slice(0, 2).map((x) => x[0] || '').join('').toUpperCase() || 'A';
+const safeReturnTo = (raw) => {
+  const s = String(raw || '/').trim();
+  if (!s.startsWith('/') || s.startsWith('//') || s.includes('\\')) return '/';
+  if (s === '/login' || s.startsWith('/login?') || s === '/signin' || s.startsWith('/signin?')) return '/';
+  return s;
+};
+const currentReturnTo = () => safeReturnTo(`${location.pathname}${location.search}`);
+const googleStartUrl = (returnTo = currentReturnTo()) => {
+  const target = safeReturnTo(returnTo);
+  return target === '/' ? '/api/auth/google/start' : `/api/auth/google/start?returnTo=${encodeURIComponent(target)}`;
+};
+const loginPageUrl = (returnTo = currentReturnTo()) => {
+  const target = safeReturnTo(returnTo);
+  return target === '/' ? '/login' : `/login?returnTo=${encodeURIComponent(target)}`;
+};
 
 const TAGLINES = {
   pdfcraft: 'Read, edit, organise and sign PDFs, right in the browser.',
@@ -33,6 +49,16 @@ const CATEGORY_TONES = {
   PDF: '#b25030', Writing: '#2c5a4c', Spreadsheets: '#1e6c58', Presentations: '#a6512b', Photos: '#436881',
   Vector: '#7a4a8c', Retouching: '#5c7337', Layout: '#9a5a2c', 'Interface design': '#345f92', Motion: '#8a4e70',
   Video: '#3a607c', Audio: '#775f24', CAD: '#35635f', Creative: '#2c5a4c',
+};
+
+const OAUTH_MESSAGES = {
+  not_configured: 'Google Drive is not configured on this server yet.',
+  setup_required: 'Google Drive needs the Authorized redirect URI added in Google Cloud Console.',
+  state: 'That sign-in session expired or did not match. Please try signing in again.',
+  denied: 'Google sign-in was cancelled before finishing.',
+  scope_missing: 'Please keep the Google Drive permission checked so ArtCraft can save your files.',
+  refresh_token: 'Google did not return a reusable Drive token. Try again and approve the consent prompt.',
+  error: 'Google sign-in could not complete. Please try again.',
 };
 
 function fmtBytes(n) {
@@ -64,6 +90,7 @@ function toast(message, kind = '') {
   document.querySelectorAll('.toast').forEach((n) => n.remove());
   const el = document.createElement('div');
   el.className = 'toast ' + kind;
+  el.setAttribute('role', kind === 'error' ? 'alert' : 'status');
   el.textContent = message;
   document.body.appendChild(el);
   clearTimeout(state.toastTimer);
@@ -71,13 +98,31 @@ function toast(message, kind = '') {
 }
 
 const MIME_BY_EXT = {
-  pdf: 'application/pdf', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  pdf: 'application/pdf',
+  doc: 'application/msword',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  docm: 'application/vnd.ms-word.document.macroEnabled.12',
+  odt: 'application/vnd.oasis.opendocument.text',
+  rtf: 'application/rtf',
+  xls: 'application/vnd.ms-excel',
   xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  xlsm: 'application/vnd.ms-excel.sheet.macroEnabled.12',
+  ods: 'application/vnd.oasis.opendocument.spreadsheet',
+  tsv: 'text/tab-separated-values',
   pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-  png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif', svg: 'image/svg+xml',
-  txt: 'text/plain', md: 'text/markdown', csv: 'text/csv', html: 'text/html', json: 'application/json', zip: 'application/zip',
-  mp4: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm', wav: 'audio/wav', mp3: 'audio/mpeg', flac: 'audio/flac',
-  dwg: 'application/acad', dxf: 'image/vnd.dxf', stl: 'model/stl', fig: 'application/figma',
+  pptm: 'application/vnd.ms-powerpoint.presentation.macroEnabled.12',
+  potx: 'application/vnd.openxmlformats-officedocument.presentationml.template',
+  ppsx: 'application/vnd.openxmlformats-officedocument.presentationml.slideshow',
+  odp: 'application/vnd.oasis.opendocument.presentation',
+  png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif', bmp: 'image/bmp',
+  svg: 'image/svg+xml', svgz: 'image/svg+xml', tif: 'image/tiff', tiff: 'image/tiff', avif: 'image/avif', heic: 'image/heic',
+  psd: 'image/vnd.adobe.photoshop', ai: 'application/postscript', eps: 'application/postscript',
+  txt: 'text/plain', md: 'text/markdown', markdown: 'text/markdown', csv: 'text/csv',
+  html: 'text/html', htm: 'text/html', json: 'application/json', zip: 'application/zip',
+  mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime', mkv: 'video/x-matroska', webm: 'video/webm', avi: 'video/x-msvideo',
+  wav: 'audio/wav', aif: 'audio/aiff', aiff: 'audio/aiff', mp3: 'audio/mpeg', flac: 'audio/flac', ogg: 'audio/ogg', m4a: 'audio/mp4', opus: 'audio/opus',
+  dwg: 'application/acad', dxf: 'image/vnd.dxf', stl: 'model/stl', step: 'model/step', stp: 'model/step', iges: 'model/iges', igs: 'model/iges',
+  fig: 'application/figma',
 };
 function extOf(name) {
   const base = String(name || '').split('/').pop();
@@ -85,6 +130,26 @@ function extOf(name) {
   return i > 0 ? base.slice(i + 1).toLowerCase() : '';
 }
 function mimeFor(name) { return MIME_BY_EXT[extOf(name)] || 'application/octet-stream'; }
+
+function withTimeout(ms, externalSignal) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(new Error('Request timed out.')), ms);
+  let onAbort = null;
+  if (externalSignal) {
+    if (externalSignal.aborted) controller.abort(externalSignal.reason);
+    else {
+      onAbort = () => controller.abort(externalSignal.reason);
+      externalSignal.addEventListener('abort', onAbort, { once: true });
+    }
+  }
+  return {
+    signal: controller.signal,
+    done: () => {
+      clearTimeout(timer);
+      if (externalSignal && onAbort) externalSignal.removeEventListener('abort', onAbort);
+    },
+  };
+}
 
 async function api(path, options = {}) {
   const method = (options.method || 'GET').toUpperCase();
@@ -95,13 +160,23 @@ async function api(path, options = {}) {
     body = JSON.stringify(body);
   }
   if (!['GET', 'HEAD', 'OPTIONS'].includes(method) && state.me?.csrfToken) headers['X-CSRF-Token'] = state.me.csrfToken;
-  const response = await fetch(path, { method, headers, body, credentials: 'same-origin' });
+  const timeout = withTimeout(options.timeoutMs || 15_000, options.signal);
+  let response;
+  try {
+    response = await fetch(path, { method, headers, body, credentials: 'same-origin', signal: timeout.signal });
+  } catch (err) {
+    if (err?.name === 'AbortError') throw new Error('The request timed out. Please try again.');
+    throw err;
+  } finally {
+    timeout.done();
+  }
   const type = response.headers.get('content-type') || '';
   let data = null;
   if (type.includes('application/json')) { try { data = await response.json(); } catch {} }
   if (!response.ok) {
     const error = new Error(data?.error || `Request failed (${response.status})`);
     error.status = response.status;
+    error.code = data?.code || '';
     throw error;
   }
   return data;
@@ -116,6 +191,11 @@ function appForFileName(name) {
 function appTone(app) { return CATEGORY_TONES[app?.category] || CATEGORY_TONES.Creative; }
 function appTagline(app) { return TAGLINES[app?.id] || app?.description || `Open the official ${app?.name || 'ArtCraft'} web app.`; }
 function appBridge(app) { return Boolean(app?.supportsDriveBridge); }
+function formatNameList(names) {
+  if (!names.length) return 'none yet';
+  if (names.length === 1) return names[0];
+  return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+}
 function iconHtml(app, cls = 'app-icon') {
   if (app?.iconUrl) return `<div class="${cls}"><img src="${esc(app.iconUrl)}" alt="" loading="lazy"></div>`;
   return `<div class="${cls}"><span>${esc((app?.name || 'A').trim()[0] || 'A')}</span></div>`;
@@ -131,10 +211,10 @@ function headerHtml(active) {
   let right = '';
   if (me?.authenticated) {
     right = `<span class="account-chip"><span class="account-dot">${esc(initials(me.user.name))}</span><span class="email">${esc(me.user.email)}</span></span><button class="btn btn-quiet btn-small" id="logoutBtn">Sign out</button>`;
-  } else if (me?.google?.oauthReady) {
-    right = `<a class="btn btn-primary btn-small" href="/api/auth/google/start">Sign in with Google</a>`;
+  } else if (me?.google?.configured) {
+    right = `<a class="btn btn-primary btn-small" href="${esc(loginPageUrl())}" data-route>Sign in</a>`;
   } else {
-    right = `<a class="btn btn-small" href="/#drive-setup">Connect Drive</a>`;
+    right = `<a class="btn btn-small" href="/login" data-route>Connect Drive</a>`;
   }
   return `<header class="site-header"><div class="header-inner">
     <a class="brand" href="/" data-route><span class="brand-mark">A</span><strong>ArtCraft</strong><span>by BrownWorld</span></a>
@@ -155,25 +235,27 @@ function setupNoticeHtml() {
       <p>Add <code>GOOGLE_CLIENT_ID</code> and <code>GOOGLE_CLIENT_SECRET</code> for a Google OAuth web client. The official apps still open and work with files on your computer.</p>
       <p class="hint">Setup notes are in the repository README and docs/DEPLOYMENT.md.</p></div>`;
   }
-  if (!g.oauthReady) {
-    return `<div class="notice" id="drive-setup"><strong>Google Drive needs one Google Cloud step.</strong>
-      <p>Add this exact Authorized redirect URI under <em>APIs &amp; Services → Credentials → your OAuth 2.0 Client ID → Authorized redirect URIs</em>:</p>
+  if (g.probeChecked && !g.oauthReady && g.reason === 'redirect_uri_mismatch') {
+    return `<div class="notice" id="drive-setup"><strong>Google Cloud redirect URI check reported a mismatch.</strong>
+      <p>Confirm this exact Authorized redirect URI is saved under <em>APIs &amp; Services → Credentials → your OAuth 2.0 Client ID → Authorized redirect URIs</em>:</p>
       <div class="copy-row"><code>${esc(g.redirectUri)}</code><button class="btn btn-small" data-copy="${esc(g.redirectUri)}">Copy URL</button></div>
-      <p class="hint">This page checks automatically and turns on Google sign-in within ~12 seconds once saved.</p></div>`;
+      <p class="hint">You can still try signing in above; Google Cloud changes can take a moment to propagate.</p></div>`;
   }
   return '';
 }
 
-function googleButtonHtml(label = 'Sign in with Google') {
+function googleButtonHtml(label = 'Sign in with Google', { returnTo = currentReturnTo(), fullWidth = false } = {}) {
   if (state.me?.authenticated) return `<span class="status-note">Signed in as ${esc(state.me.user.email)}</span>`;
-  if (state.me?.google?.oauthReady) return `<a class="btn btn-primary" href="/api/auth/google/start">${esc(label)}</a>`;
-  return `<a class="btn" href="/#drive-setup">Connect Google Drive</a>`;
+  if (state.me?.google?.configured) {
+    return `<a class="btn btn-primary${fullWidth ? ' btn-google' : ''}" href="${esc(googleStartUrl(returnTo))}">${esc(label)}</a>`;
+  }
+  return `<a class="btn${fullWidth ? ' btn-google' : ''}" href="/login" data-route>Connect Google Drive</a>`;
 }
 
 function footerHtml() {
   return `<footer class="site-footer">
-    <div>ArtCraft apps are open-source projects by <a href="https://github.com/storytold" target="_blank" rel="noopener">storytold</a>, served unmodified from their official web releases (MIT / Apache-2.0). Builds update from GitHub releases.${state.appsUpdatedAt ? ` Checked ${esc(fmtDate(state.appsUpdatedAt))}.` : ''}</div>
-    <div><a href="/privacy" data-route>Privacy &amp; Google permissions</a> · <a href="https://github.com/asingh1905/brownworld-artcraft" target="_blank" rel="noopener">source &amp; setup guide</a></div>
+    <div>ArtCraft apps are open-source projects by <a href="https://github.com/storytold" target="_blank" rel="noopener">storytold</a>, served unmodified from their official web releases (MIT / Apache-2.0). Builds update from GitHub releases.${state.appsUpdatedAt ? ` Last updated ${esc(fmtDate(state.appsUpdatedAt))}.` : ''}</div>
+    <div><a href="/privacy" data-route>Privacy &amp; Google permissions</a> · <a href="/login" data-route>Sign in</a> · <a href="https://github.com/asingh1905/brownworld-artcraft" target="_blank" rel="noopener">source &amp; setup guide</a></div>
   </footer>`;
 }
 
@@ -187,7 +269,7 @@ function appCardHtml(app) {
   const tone = appTone(app);
   const size = Number(app.sizeBytes || 0);
   const large = size > 80 * 1024 * 1024;
-  return `<a class="app-card" style="--tone:${tone}" href="/workspace/${esc(app.id)}" data-route data-app-id="${esc(app.id)}">
+  return `<a class="app-card" style="--tone:${tone}" href="/workspace/${encodeURIComponent(app.id)}" data-route data-app-id="${esc(app.id)}">
     <div class="app-card-top">${iconHtml(app)}<div class="app-card-meta"><span class="category-chip">${esc(app.category || 'Creative')}</span><span class="app-version">${app.version ? 'v' + esc(app.version) : ''}</span></div></div>
     <h3>${esc(app.name)}</h3>
     <p class="app-desc">${esc(appTagline(app))}</p>
@@ -220,7 +302,7 @@ function renderHome() {
   const driveBlock = signedIn
     ? `<div class="panel">
         <div class="section-head" style="margin:0 0 10px"><div><h3>Recent in Google Drive</h3><p class="panel-sub" style="margin:2px 0 0">Inside the <strong>ArtCraft</strong> folder in your own Drive.</p></div><a class="btn btn-small" href="/drive" data-route>All files</a></div>
-        <div class="file-list">${driveRowsHtml(recent, true)}</div>
+        <div class="file-list">${state.drive.loading && !state.drive.loaded ? `<div class="empty"><span class="spinner"></span> Loading your Drive…</div>` : state.drive.error ? `<div class="empty"><strong>Could not load Drive</strong>${esc(state.drive.error)}</div>` : driveRowsHtml(recent, true)}</div>
       </div>`
     : `<div class="panel">
         <h3>Files live in your Google Drive</h3>
@@ -235,7 +317,7 @@ function renderHome() {
           <h1>Your studio, <em>right here.</em></h1>
           <p class="lead">The real open-source Craft apps — documents, spreadsheets, slides, PDFs, photos, vector art, video, audio and CAD — served unmodified from their official web releases. Work in the app; signed-in saves go straight to your own Google Drive.</p>
           <div class="hero-actions">
-            ${googleButtonHtml('Sign in with Google')}
+            ${googleButtonHtml('Sign in with Google', { returnTo: '/' })}
             <a class="btn" href="#apps">Browse the apps</a>
             ${signedIn ? `<a class="btn btn-quiet" href="/drive" data-route>Open Google Drive</a>` : ''}
           </div>
@@ -255,7 +337,7 @@ function renderHome() {
       </section>
 
       <div class="section-head" id="apps">
-        <div><h2>Apps</h2><p>${filteredApps().length} of ${state.apps.length} shown${state.appsUpdatedAt ? ' · manifest checked ' + esc(fmtShortDate(state.appsUpdatedAt)) : ''}</p></div>
+        <div><h2>Apps</h2><p>${filteredApps().length} of ${state.apps.length} shown${state.appsUpdatedAt ? ' · checked ' + esc(fmtShortDate(state.appsUpdatedAt)) : ''}</p></div>
         <div class="filter-row" role="group" aria-label="Filter apps">
           <button class="filter-btn ${state.appFilter === 'all' ? 'active' : ''}" data-filter="all">All</button>
           <button class="filter-btn ${state.appFilter === 'drive' ? 'active' : ''}" data-filter="drive">Saves to Drive (${driveCount})</button>
@@ -264,7 +346,7 @@ function renderHome() {
       </div>
       <section class="app-grid" id="appGrid">${appsGridHtml()}</section>
 
-      <section class="drive-preview" id="drive-setup">
+      <section class="drive-preview" id="drive-info">
         ${driveBlock}
         <div class="panel">
           <h3>Built to stay out of the way</h3>
@@ -284,25 +366,85 @@ function renderHome() {
     const grid = document.getElementById('appGrid');
     if (grid) grid.innerHTML = appsGridHtml();
     const count = document.querySelector('#apps p');
-    if (count) count.textContent = `${filteredApps().length} of ${state.apps.length} shown${state.appsUpdatedAt ? ' · manifest checked ' + fmtShortDate(state.appsUpdatedAt) : ''}`;
+    if (count) count.textContent = `${filteredApps().length} of ${state.apps.length} shown${state.appsUpdatedAt ? ' · checked ' + fmtShortDate(state.appsUpdatedAt) : ''}`;
   }));
   if (signedIn && !state.drive.loaded && !state.drive.loading) {
-    loadDriveFiles(true).then(() => { if (!state.workspace && location.pathname === '/') renderHome(); }).catch(handleError);
+    loadDriveFiles(false).then(() => {
+      if (!state.workspace && location.pathname === '/') renderHome();
+    }).catch((error) => {
+      handleError(error);
+      if (!state.workspace && location.pathname === '/') renderHome();
+    });
   }
+}
+
+function renderLogin() {
+  destroyWorkspace();
+  document.body.classList.remove('workspace-mode');
+  const params = new URLSearchParams(location.search);
+  const returnTo = safeReturnTo(params.get('returnTo'));
+  const googleErr = params.get('google');
+  const expired = params.has('expired');
+  const me = state.me;
+  let alertHtml = '';
+  if (googleErr) {
+    alertHtml = `<div class="alert-box" role="alert">${esc(OAUTH_MESSAGES[googleErr] || OAUTH_MESSAGES.error)}</div>`;
+  } else if (expired) {
+    alertHtml = `<div class="alert-box" role="alert">Your Google session ended. Please sign in again to reconnect your Drive.</div>`;
+  }
+
+  let body = '';
+  if (me?.authenticated) {
+    body = `<div class="alert-box ok">Signed in as <strong>${esc(me.user.email)}</strong>.</div>
+      <div class="hero-actions">
+        <a class="btn btn-primary" href="${esc(returnTo)}" data-route>Continue</a>
+        <a class="btn" href="/drive" data-route>Open Google Drive</a>
+      </div>`;
+  } else if (!me?.google?.configured) {
+    body = `${alertHtml}<p>Google OAuth isn't configured on this server yet. The official ArtCraft apps still run and save files locally to your device.</p>${setupNoticeHtml()}<div class="hero-actions" style="margin-top:16px"><a class="btn btn-primary" href="/" data-route>Browse apps</a></div>`;
+  } else {
+    body = `${alertHtml}
+      ${googleButtonHtml('Continue with Google', { returnTo, fullWidth: true })}
+      ${setupNoticeHtml()}
+      <ul class="login-list">
+        <li>Uses Google's per-file <code>drive.file</code> scope — ArtCraft can only access files it creates or opens inside its <strong>ArtCraft</strong> folder.</li>
+        <li>Your documents never stay on this server. Saves stream directly to your own Google Drive.</li>
+        <li>Don't want to sign in? <a href="${esc(returnTo)}" data-route style="text-decoration:underline">Continue in local mode</a> and save files on your device.</li>
+      </ul>`;
+  }
+
+  root.innerHTML = `${headerHtml('login')}
+    <main class="page">
+      <div class="login-wrap">
+        <div class="login-card">
+          <p class="eyebrow">Google Drive connection</p>
+          <h1>Sign in to ArtCraft</h1>
+          <p>Connect your Google account so supported apps open and save files directly inside an <strong>ArtCraft</strong> folder in your own Drive.</p>
+          ${body}
+        </div>
+      </div>
+      ${footerHtml()}
+    </main>`;
+  bindCommon();
 }
 
 function renderDrive() {
   destroyWorkspace();
   document.body.classList.remove('workspace-mode');
   const me = state.me;
+  const bridgeNames = state.apps.filter((a) => appBridge(a)).map((a) => a.name);
+  const deviceNames = state.apps.filter((a) => !appBridge(a)).map((a) => a.name);
   let main = '';
   if (!me?.authenticated) {
     main = `<h1 class="page-title">Google Drive</h1>
       <p class="page-lead">Files live in a folder called <strong>ArtCraft</strong> inside your own Google Drive. This server never stores your documents or asks for access to your whole Drive.</p>
-      <div class="signin-panel"><h2>Connect your Google Drive</h2><p>Sign in with Google to see files in your ArtCraft folder and save from apps that support the Drive bridge.</p>${googleButtonHtml('Sign in with Google')}</div>
+      <div class="signin-panel"><h2>Connect your Google Drive</h2><p>Sign in with Google to see files in your ArtCraft folder and save from apps that support the Drive bridge.</p>${googleButtonHtml('Sign in with Google', { returnTo: '/drive' })}</div>
       ${setupNoticeHtml()}
-      <div class="notice" style="background:var(--card);border-color:var(--line);max-width:780px;margin-top:18px"><strong>Which apps can save here?</strong><p>PdfCraft, WordCraft, GridCraft, DeckCraft, LightCraft, FigCraft, FilmCraft and CADCraft save through the ArtCraft bridge. PhotoCraft, VectorCraft, DesignCraft, EffectCraft and SoundCraft currently save to your device in their upstream builds — you can upload those files here once you're signed in.</p></div>`;
+      <div class="notice" style="background:var(--card);border-color:var(--line);max-width:780px;margin-top:18px"><strong>Which apps can save here?</strong><p>${esc(formatNameList(bridgeNames))} save through the ArtCraft bridge. ${deviceNames.length ? `${esc(formatNameList(deviceNames))} currently save to your device in their upstream builds — you can upload those files here once you're signed in.` : ''}</p></div>`;
   } else {
+    const moreBtn = state.drive.nextPageToken
+      ? `<div class="drive-more"><button class="btn btn-small" id="driveLoadMore" ${state.drive.loadingMore ? 'disabled' : ''}>${state.drive.loadingMore ? '<span class="spinner"></span> Loading…' : 'Load more files'}</button></div>`
+      : '';
     main = `<div style="display:flex;align-items:flex-end;justify-content:space-between;gap:18px;flex-wrap:wrap">
         <div><h1 class="page-title">Google Drive</h1><p class="page-lead" style="margin-bottom:10px">Files in your ArtCraft folder. They belong to your Google account — nothing is kept on this server.</p></div>
         ${state.drive.folder ? `<a class="gdrive-folder" href="${esc(state.drive.folder.url)}" target="_blank" rel="noopener">ArtCraft folder in Drive ↗</a>` : ''}
@@ -311,14 +453,16 @@ function renderDrive() {
       <div class="drive-toolbar">
         <input class="search-input" id="driveSearch" placeholder="Search files…" aria-label="Search Drive files">
         <span class="spacer"></span>
-        <button class="btn btn-small" id="driveRefresh">Refresh</button>
+        <button class="btn btn-small" id="driveRefresh" ${state.drive.loading ? 'disabled' : ''}>Refresh</button>
         <button class="btn btn-primary btn-small" id="driveUploadBtn">Upload from this device</button>
         <input type="file" id="driveUploadInput" hidden>
       </div>
       <div class="file-list" id="driveFilesList">
         <div class="file-row head"><span>Name</span><span>App</span><span>Size</span><span>Modified</span><span></span></div>
-        ${state.drive.loading ? `<div class="empty"><span class="spinner"></span> Loading your Drive…</div>` : state.drive.error ? `<div class="empty"><strong>Could not load Drive</strong>${esc(state.drive.error)}</div>` : driveRowsHtml(state.drive.files)}
-      </div>`;
+        ${state.drive.loading && !state.drive.loaded ? `<div class="empty"><span class="spinner"></span> Loading your Drive…</div>` : state.drive.error && !state.drive.loaded ? `<div class="empty"><strong>Could not load Drive</strong>${esc(state.drive.error)}<div style="margin-top:12px"><button class="btn btn-small" id="driveRetryBtn">Try again</button></div></div>` : driveRowsHtml(state.drive.files)}
+        ${moreBtn}
+      </div>
+      ${state.drive.error && state.drive.loaded ? `<p class="tiny muted" style="margin-top:8px">Last refresh error: ${esc(state.drive.error)}</p>` : ''}`;
   }
   root.innerHTML = `${headerHtml('drive')}<main class="page">${main}${footerHtml()}</main>`;
   bindCommon();
@@ -328,16 +472,40 @@ function renderDrive() {
       const query = (document.getElementById('driveSearch')?.value || '').trim().toLowerCase();
       const files = state.drive.files.filter((f) => !query || f.name.toLowerCase().includes(query));
       const list = document.getElementById('driveFilesList');
-      if (list) list.innerHTML = `<div class="file-row head"><span>Name</span><span>App</span><span>Size</span><span>Modified</span><span></span></div>${driveRowsHtml(files)}`;
+      if (list) {
+        const moreBtn = !query && state.drive.nextPageToken
+          ? `<div class="drive-more"><button class="btn btn-small" id="driveLoadMore" ${state.drive.loadingMore ? 'disabled' : ''}>${state.drive.loadingMore ? '<span class="spinner"></span> Loading…' : 'Load more files'}</button></div>`
+          : '';
+        list.innerHTML = `<div class="file-row head"><span>Name</span><span>App</span><span>Size</span><span>Modified</span><span></span></div>${driveRowsHtml(files)}${moreBtn}`;
+      }
       bindDriveActions(() => renderDrive());
-      bindCommon();
+      bindLoadMore();
+    };
+    const bindLoadMore = () => {
+      document.getElementById('driveLoadMore')?.addEventListener('click', async () => {
+        if (!state.drive.nextPageToken || state.drive.loadingMore) return;
+        state.drive.loadingMore = true;
+        renderDrive();
+        try {
+          await loadDriveFiles(true, { pageToken: state.drive.nextPageToken, append: true });
+        } catch (e) {
+          handleError(e);
+        } finally {
+          state.drive.loadingMore = false;
+          if (location.pathname === '/drive') renderDrive();
+        }
+      });
     };
     document.getElementById('driveSearch')?.addEventListener('input', syncInput);
-    document.getElementById('driveRefresh')?.addEventListener('click', async () => {
-      state.drive.loading = true; renderDrive();
-      try { await loadDriveFiles(); } catch (e) { handleError(e); return; }
+    bindLoadMore();
+    const doRefresh = async () => {
+      state.drive.loading = true;
       renderDrive();
-    });
+      try { await loadDriveFiles(false); } catch (e) { handleError(e); }
+      finally { if (location.pathname === '/drive') renderDrive(); }
+    };
+    document.getElementById('driveRefresh')?.addEventListener('click', doRefresh);
+    document.getElementById('driveRetryBtn')?.addEventListener('click', doRefresh);
     const uploadBtn = document.getElementById('driveUploadBtn');
     const uploadInput = document.getElementById('driveUploadInput');
     uploadBtn?.addEventListener('click', () => uploadInput?.click());
@@ -346,17 +514,15 @@ function renderDrive() {
       uploadInput.value = '';
       if (!file) return;
       try {
-        toast('Uploading to your Google Drive…');
-        await saveBytesToDrive({ name: file.name, bytes: await file.arrayBuffer(), mime: file.type || mimeFor(file.name), mode: 'saveAs' });
+        toast(`Uploading ${file.name} to your Google Drive…`);
+        await saveBytesToDrive({ name: file.name, body: file, mime: file.type || mimeFor(file.name), mode: 'saveAs' });
         toast('Saved to your Google Drive.');
         await loadDriveFiles(true);
-        renderDrive();
+        if (location.pathname === '/drive') renderDrive();
       } catch (e) { handleError(e); }
     });
-    if (!state.drive.loaded && !state.drive.loading) {
-      state.drive.loading = true;
-      renderDrive();
-      loadDriveFiles().then(() => { if (location.pathname === '/drive') renderDrive(); }).catch(handleError);
+    if (!state.drive.loaded && !state.drive.loading && !state.drive.error) {
+      doRefresh();
     }
   }
 }
@@ -365,6 +531,8 @@ function renderPrivacy() {
   destroyWorkspace();
   document.body.classList.remove('workspace-mode');
   const redirectUri = state.me?.google?.redirectUri || `${location.origin}/auth/google/callback`;
+  const bridgeNames = state.apps.filter((a) => appBridge(a)).map((a) => a.name);
+  const deviceNames = state.apps.filter((a) => !appBridge(a)).map((a) => a.name);
   root.innerHTML = `${headerHtml('privacy')}
     <main class="page"><article class="prose">
       <p class="eyebrow">Non-sensitive details, plainly explained</p>
@@ -377,10 +545,10 @@ function renderPrivacy() {
           <thead><tr><th>Scope</th><th>Why</th><th>Where the token lives</th></tr></thead>
           <tbody>
             <tr><td><code>openid</code> <code>email</code> <code>profile</code></td><td>To show your name and email in the header and confirm which Google account is connected.</td><td>Encrypted HttpOnly session cookie; email/name returned to the page from <code>/api/me</code>.</td></tr>
-            <tr><td><code>https://www.googleapis.com/auth/drive.file</code></td><td>To list and save files ArtCraft creates or opens inside an <strong>ArtCraft</strong> folder, and to rename/delete those files at your request.</td><td>Refresh token encrypted with AES-256-GCM inside the HttpOnly session cookie; short-lived access tokens cached only in server memory.</td></tr>
+            <tr><td><code>https://www.googleapis.com/auth/drive.file</code></td><td>To list and save files ArtCraft creates or opens inside an <strong>ArtCraft</strong> folder, and to rename or move those files to Trash at your request.</td><td>Refresh token encrypted with AES-256-GCM inside the HttpOnly session cookie; short-lived access tokens cached only in server memory.</td></tr>
           </tbody>
         </table>
-        <p><code>drive.file</code> is a per-file Drive scope: this host can only see files it creates or opens. It <strong>cannot</strong> browse your whole Drive, read unrelated documents, change sharing permissions, or access Gmail/Photos/Calendar. You can revoke access at any time from <a href="https://myaccount.google.com/permissions" target="_blank" rel="noopener">Google Account → Third-party access</a>, and Sign out clears the session cookie here.</p>
+        <p><code>drive.file</code> is a per-file Drive scope: this host can only see files it creates or opens. It <strong>cannot</strong> browse your whole Drive, read unrelated documents, change sharing permissions, or access Gmail/Photos/Calendar. You can revoke access at any time from <a href="https://myaccount.google.com/permissions" target="_blank" rel="noopener">Google Account → Third-party access</a>, and Sign out clears the session cookie here and revokes the token.</p>
       </section>
 
       <section>
@@ -388,39 +556,39 @@ function renderPrivacy() {
         <ul>
           <li><strong>No user file database.</strong> There is no SQLite/MySQL user database, and no document contents are written to server disk.</li>
           <li><strong>No local personal cloud.</strong> Saves are streamed directly from your browser through this host to Google's Drive API; this server holds at most one bounded chunk (8 MB) per active save in memory.</li>
-          <li><strong>Stateless session.</strong> Your session is one encrypted, HttpOnly, Secure, SameSite=Lax cookie containing your Google profile basics, refresh token, an expiry, and a CSRF token. If you sign out it is cleared. Server logs contain request errors and upload status, not file contents or token values.</li>
+          <li><strong>Stateless session.</strong> Your session is one encrypted, HttpOnly, SameSite=Lax (Secure on HTTPS) cookie containing your Google profile basics, refresh token, an expiry, and a CSRF token. If you sign out it is cleared. Server logs contain request errors and upload status, not file contents or token values.</li>
           <li><strong>Server config only.</strong> The operator keeps <code>.env</code> (OAuth client secret and session encryption key) to run the service; these are never sent to browsers.</li>
         </ul>
       </section>
 
       <section>
-        <h2>OAuth flow &amp; verification details</h2>
+        <h2>OAuth flow &amp; security details</h2>
         <ul>
-          <li>Redirect URI: <code>${esc(redirectUri)}</code>. It is registered on the Google OAuth web client and the host probes Google automatically to detect <code>redirect_uri_mismatch</code>.</li>
-          <li>Sign-in uses an encrypted, single-use state cookie (10 minutes), <code>access_type=offline</code>, and <code>prompt=consent</code> so a refresh token can be kept for later auto-saves.</li>
+          <li>Redirect URI: <code>${esc(redirectUri)}</code>.</li>
+          <li>Sign-in uses an encrypted, single-use state cookie with PKCE (<code>S256</code>), <code>access_type=offline</code>, and <code>prompt=consent</code>. The callback verifies that the <code>drive.file</code> scope was granted before creating a session.</li>
           <li>All Drive calls are proxied by the Node server. Page JavaScript never receives the refresh token or access token.</li>
-          <li>Every mutating request (save, rename, delete, sign out) requires the per-session <code>X-CSRF-Token</code> header; cookies are HttpOnly, Secure on HTTPS, and SameSite=Lax.</li>
+          <li>Every mutating request (save, rename, trash, sign out) requires the per-session <code>X-CSRF-Token</code> header. File downloads add <code>Content-Security-Policy: sandbox; default-src 'none'</code> and force attachment downloads for active content types such as HTML or SVG.</li>
         </ul>
       </section>
 
       <section>
         <h2>Drive bridge vs device-save apps</h2>
-        <p>The upstream apps expose a shared bridge (<code>?host=parent</code>) that sends Open/Save messages to the host. Currently <strong>8 apps</strong> implement it: PdfCraft, WordCraft, GridCraft, DeckCraft, LightCraft, FigCraft, FilmCraft and CADCraft. When signed in, those apps open/save through your Google Drive; the host also asks them to save when edits are pending where their command API supports it.</p>
-        <p><strong>PhotoCraft, VectorCraft, DesignCraft, EffectCraft and SoundCraft</strong> do not yet expose the bridge in their official releases. They run unmodified and save/download to your device. After saving, use <em>Upload saved file</em> in the workspace (signed in) or the Drive page's upload button to place the file in your Drive. The host detects bridge support from each release's <code>HOSTING.md</code>, so new upstream releases that add or remove the bridge are handled automatically.</p>
+        <p>The upstream apps expose a shared bridge (<code>?host=parent</code>) that sends Open/Save messages to the host. Currently <strong>${bridgeNames.length} app${bridgeNames.length === 1 ? '' : 's'}</strong> implement it: ${esc(formatNameList(bridgeNames))}. When signed in, those apps open/save through your Google Drive.</p>
+        <p>${deviceNames.length ? `<strong>${esc(formatNameList(deviceNames))}</strong> do not yet expose the bridge in their official releases. They run unmodified and save/download to your device. After saving, use <em>Upload saved file</em> in the workspace (signed in) or the Drive page's upload button to place the file in your Drive.` : 'All currently installed apps support the Drive bridge.'} The host detects bridge support from each release's <code>HOSTING.md</code>, so future upstream releases are handled automatically.</p>
       </section>
 
       <section>
         <h2>Auto-updates and server safety</h2>
         <ul>
-          <li><code>artcraft-upstream-updater.timer</code> checks official GitHub releases hourly, installs new web zips untouched, atomically flips symlinks, and rebuilds the manifest from disk. A failed download never hides an installed app or deletes a working version.</li>
-          <li><code>artcraft-host-updater.timer</code> pulls this repo's <code>main</code> every 5 minutes, installs deps, restarts the host via <code>scripts/run_host.sh</code> (adapts to entrypoint changes in <code>package.json</code>), then checks <code>/api/health</code>; if the new version is unhealthy it rolls back to the previous commit automatically.</li>
-          <li>The host runs as an isolated systemd service with bounded memory and <code>OOMScoreAdjust</code>, so a problem there cannot stop Nginx, Minecraft, or other services. Large saves stream in 8 MB chunks with a small concurrency queue; excess simultaneous saves get a clear 429 retry message instead of growing memory without bound.</li>
+          <li><code>artcraft-upstream-updater.timer</code> checks official GitHub releases hourly, verifies SHA-256 digests when published, pre-compresses large WebAssembly assets for fast delivery, atomically flips symlinks, and rebuilds the manifest from disk.</li>
+          <li><code>artcraft-host-updater.timer</code> pulls this repo's <code>main</code> every 5 minutes, restarts the host via <code>scripts/run_host.sh</code>, verifies <code>/api/health</code> JSON matches the new commit, and rolls back automatically on failure.</li>
+          <li>Deleting a file from the ArtCraft portal moves it to your <strong>Google Drive Trash</strong> so it can be recovered.</li>
         </ul>
       </section>
 
       <section>
         <h2>Honest limits</h2>
-        <p>This is a community/self-hosted service, not an audit-certified enterprise platform. Heavy editing (video, photo, CAD, motion graphics) happens inside your device's browser/GPU — the server only sends static WebAssembly files and proxies saves. Google's <code>drive.file</code> scope means your entire Drive is not browsable here. Interactive Google consent has to be clicked by you; we can verify everything up to Google's sign-in page, not your password. Full details, app verification notes and known headless-test limitations live in the <a href="https://github.com/asingh1905/brownworld-artcraft" target="_blank" rel="noopener">GitHub repository</a>.</p>
+        <p>This is a community/self-hosted service, not an audit-certified enterprise platform. Heavy editing (video, photo, CAD, motion graphics) happens inside your device's browser/GPU — the server only sends static WebAssembly files and proxies saves. Full details live in the <a href="https://github.com/asingh1905/brownworld-artcraft" target="_blank" rel="noopener">GitHub repository</a>.</p>
       </section>
     </article>${footerHtml()}</main>`;
   bindCommon();
@@ -439,13 +607,19 @@ function bindCommon() {
   if (logout && !logout.dataset.bound) {
     logout.dataset.bound = '1';
     logout.addEventListener('click', async () => {
-      try { await api('/api/auth/logout', { method: 'POST' }); } catch {}
-      state.me.authenticated = false;
-      state.me.user = null;
-      state.me.csrfToken = null;
-      state.drive = { files: [], folder: null, loaded: false, loading: false, error: '' };
-      toast('Signed out.');
-      navigate('/');
+      logout.disabled = true;
+      try {
+        await api('/api/auth/logout', { method: 'POST' });
+        state.me.authenticated = false;
+        state.me.user = null;
+        state.me.csrfToken = null;
+        state.drive = { files: [], folder: null, loaded: false, loading: false, loadingMore: false, error: '', nextPageToken: null, truncated: false };
+        toast('Signed out.');
+        navigate('/');
+      } catch (e) {
+        logout.disabled = false;
+        toast(e?.message || 'Could not sign out. Please try again.', 'error');
+      }
     });
   }
 }
@@ -473,11 +647,11 @@ function bindDriveActions(onChange) {
     btn.addEventListener('click', async () => {
       const file = state.drive.files.find((f) => f.id === btn.dataset.delete);
       if (!file) return;
-      const ok = await confirmDialog('Move to Google Drive trash?', `“${file.name}” will be deleted from your ArtCraft folder in Google Drive.`, 'Delete file');
+      const ok = await confirmDialog('Move to Google Drive trash?', `“${file.name}” will be moved to your Google Drive Trash. You can restore it from Drive if needed.`, 'Move to trash');
       if (!ok) return;
       try {
         await api(`/api/drive/file/${encodeURIComponent(file.id)}`, { method: 'DELETE' });
-        toast('Deleted from Drive.');
+        toast('Moved to Google Drive trash.');
         await loadDriveFiles(true);
         if (onChange) onChange(); else if (location.pathname === '/') renderHome();
       } catch (e) { handleError(e); }
@@ -492,11 +666,12 @@ function driveRowsHtml(files, compact = false) {
   return files.map((file) => {
     const app = file.appId ? appById(file.appId) : null;
     const canOpen = app && appBridge(app);
-    const open = canOpen ? `<a class="btn btn-small" href="/workspace/${esc(app.id)}?file=${esc(file.id)}" data-route>Open</a>` : '';
+    const open = canOpen ? `<a class="btn btn-small" href="/workspace/${encodeURIComponent(app.id)}?file=${encodeURIComponent(file.id)}" data-route>Open</a>` : '';
+    const dlHref = `/api/drive/file/${encodeURIComponent(file.id)}?download=1`;
     if (compact) {
       return `<div class="file-row" style="display:flex;align-items:center;gap:10px;padding:10px 12px">
         <div class="file-main" style="flex:1;min-width:0">${fileIconHtml(file)}<span class="file-name">${esc(file.name)}</span></div>
-        <div class="file-actions">${open || `<a class="btn btn-small" href="/api/drive/file/${esc(file.id)}?download=1">Save</a>`}</div>
+        <div class="file-actions">${open || `<a class="btn btn-small" href="${dlHref}">Save</a>`}</div>
       </div>`;
     }
     const appLabel = app ? `${esc(app.name)}${appBridge(app) ? '' : ' · device-save'}` : (file.ext ? esc(file.ext.toUpperCase()) : 'File');
@@ -507,31 +682,54 @@ function driveRowsHtml(files, compact = false) {
       <span class="muted">${fmtDate(file.modifiedTime)}</span>
       <div class="file-actions">
         ${open}
-        <a class="btn btn-small" href="/api/drive/file/${esc(file.id)}?download=1" title="Download">Save</a>
+        <a class="btn btn-small" href="${dlHref}" title="Download">Save</a>
         <a class="btn btn-small" href="${esc(file.webViewLink)}" target="_blank" rel="noopener" title="Open in Google Drive">Drive ↗</a>
         <button class="btn btn-small" data-rename="${esc(file.id)}">Rename</button>
-        <button class="btn btn-small btn-danger" data-delete="${esc(file.id)}">Delete</button>
+        <button class="btn btn-small btn-danger" data-delete="${esc(file.id)}">Trash</button>
       </div>
     </div>`;
   }).join('');
 }
 
-async function loadDriveFiles(quiet = false) {
+async function loadDriveFiles(quiet = false, { pageToken = '', append = false } = {}) {
   if (!state.me?.authenticated) return;
   if (!quiet) { state.drive.loading = true; state.drive.error = ''; }
   try {
-    const data = await api('/api/drive/files');
-    state.drive.files = data.files || [];
-    state.drive.folder = data.folder || null;
+    const qs = pageToken ? `?pageToken=${encodeURIComponent(pageToken)}` : '';
+    const data = await api(`/api/drive/files${qs}`);
+    const incoming = data.files || [];
+    if (append) {
+      const seen = new Set(state.drive.files.map((f) => f.id));
+      state.drive.files = [...state.drive.files, ...incoming.filter((f) => !seen.has(f.id))];
+    } else {
+      state.drive.files = incoming;
+    }
+    state.drive.folder = data.folder || state.drive.folder;
+    state.drive.nextPageToken = data.nextPageToken || null;
+    state.drive.truncated = Boolean(data.truncated);
     state.drive.loaded = true;
     state.drive.error = '';
   } catch (error) {
     state.drive.error = error.message;
-    if (!quiet) state.drive.loading = false;
     throw error;
   } finally {
     state.drive.loading = false;
   }
+}
+
+function showWorkspaceReauthBanner(ws) {
+  if (!ws?.pageEl) return;
+  let banner = document.getElementById('wsReauthBanner');
+  if (!banner) {
+    banner = document.createElement('div');
+    banner.id = 'wsReauthBanner';
+    banner.className = 'local-banner error';
+    const wrap = ws.pageEl.querySelector('.app-frame-wrap');
+    if (wrap) ws.pageEl.insertBefore(banner, wrap);
+    else ws.pageEl.appendChild(banner);
+  }
+  banner.innerHTML = `<span>Your Google session expired — your work is still open here. Save a copy to your device or <a class="banner-btn" href="${esc(loginPageUrl())}" target="_blank" rel="noopener">sign in again in a new tab ↗</a>.</span>`;
+  setSaveState(ws, 'Session expired', 'error');
 }
 
 function handleError(error) {
@@ -539,52 +737,83 @@ function handleError(error) {
     state.me.authenticated = false;
     state.me.user = null;
     state.me.csrfToken = null;
-    state.drive = { files: [], folder: null, loaded: false, loading: false, error: '' };
-    toast('Your Google session ended. Please sign in again.');
-    if (location.pathname.startsWith('/workspace/')) render(); else if (location.pathname === '/drive') renderDrive(); else renderHome();
+    state.drive = { files: [], folder: null, loaded: false, loading: false, loadingMore: false, error: '', nextPageToken: null, truncated: false };
+    if (state.workspace) {
+      toast('Your Google session ended. Your editor stays open so you can save locally.', 'error');
+      showWorkspaceReauthBanner(state.workspace);
+      return;
+    }
+    toast('Your Google session ended. Please sign in again.', 'error');
+    if (location.pathname === '/drive') renderDrive();
+    else if (location.pathname === '/privacy') renderPrivacy();
+    else if (location.pathname === '/login' || location.pathname === '/signin') renderLogin();
+    else renderHome();
     return;
   }
   toast(error?.message || 'Something went wrong.', 'error');
 }
 
 /* ---------- modal helpers ---------- */
-function openModal({ title, subtitle = '', body = '', actions = '', wide = false }) {
+function openModal({ title, subtitle = '', body = '', actions = '', wide = false, onClose = null }) {
   document.querySelectorAll('.modal-backdrop').forEach((n) => n.remove());
+  const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   const backdrop = document.createElement('div');
   backdrop.className = 'modal-backdrop';
   backdrop.innerHTML = `<div class="modal ${wide ? 'wide' : ''}" role="dialog" aria-modal="true" aria-label="${esc(title)}">
     <div class="modal-head"><div><h3>${esc(title)}</h3>${subtitle ? `<p class="modal-sub">${esc(subtitle)}</p>` : ''}</div><button class="icon-btn" data-close-modal aria-label="Close">×</button></div>
     <div class="modal-body">${body}</div>${actions ? `<div class="modal-actions">${actions}</div>` : ''}</div>`;
   document.body.appendChild(backdrop);
-  const close = () => { backdrop.remove(); document.removeEventListener('keydown', onKey); };
-  const onKey = (e) => { if (e.key === 'Escape') close(); };
+  let closed = false;
+  const close = (reason = 'dismiss') => {
+    if (closed) return;
+    closed = true;
+    backdrop.remove();
+    document.removeEventListener('keydown', onKey);
+    if (previousFocus && previousFocus.isConnected) previousFocus.focus({ preventScroll: true });
+    if (onClose && reason !== 'action') onClose(reason);
+  };
+  const onKey = (e) => { if (e.key === 'Escape') close('escape'); };
   document.addEventListener('keydown', onKey);
-  backdrop.addEventListener('click', (e) => { if (e.target === backdrop || e.target.closest('[data-close-modal]')) close(); });
+  backdrop.addEventListener('click', (e) => { if (e.target === backdrop || e.target.closest('[data-close-modal]')) close('backdrop'); });
   return { element: backdrop.querySelector('.modal'), close };
 }
 function confirmDialog(title, message, confirmLabel = 'Confirm') {
   return new Promise((resolve) => {
-    const modal = openModal({ title, body: `<p style="color:var(--ink-2);margin:0">${esc(message)}</p>`, actions: `<button class="btn" data-cancel>Cancel</button><button class="btn btn-danger" data-ok>${esc(confirmLabel)}</button>` });
-    modal.element.querySelector('[data-cancel]').onclick = () => { modal.close(); resolve(false); };
-    modal.element.querySelector('[data-ok]').onclick = () => { modal.close(); resolve(true); };
-    modal.element.querySelector('[data-close-modal]')?.addEventListener('click', () => resolve(false));
+    let settled = false;
+    const done = (val) => { if (settled) return; settled = true; resolve(val); };
+    const modal = openModal({
+      title,
+      body: `<p style="color:var(--ink-2);margin:0">${esc(message)}</p>`,
+      actions: `<button class="btn" data-cancel>Cancel</button><button class="btn btn-danger" data-ok>${esc(confirmLabel)}</button>`,
+      onClose: () => done(false),
+    });
+    modal.element.querySelector('[data-cancel]').onclick = () => { modal.close('action'); done(false); };
+    modal.element.querySelector('[data-ok]').onclick = () => { modal.close('action'); done(true); };
+    setTimeout(() => modal.element.querySelector('[data-cancel]')?.focus(), 20);
   });
 }
 function promptDialog(title, label, value = '') {
   return new Promise((resolve) => {
-    const modal = openModal({ title, body: `<div class="form-row"><label for="promptInput">${esc(label)}</label><input class="field" id="promptInput" value="${esc(value)}" maxlength="200"></div>`, actions: `<button class="btn" data-cancel>Cancel</button><button class="btn btn-primary" data-ok>Save</button>` });
+    let settled = false;
+    const done = (val) => { if (settled) return; settled = true; resolve(val); };
+    const modal = openModal({
+      title,
+      body: `<div class="form-row"><label for="promptInput">${esc(label)}</label><input class="field" id="promptInput" value="${esc(value)}" maxlength="200"></div>`,
+      actions: `<button class="btn" data-cancel>Cancel</button><button class="btn btn-primary" data-ok>Save</button>`,
+      onClose: () => done(null),
+    });
     const input = modal.element.querySelector('#promptInput');
-    const done = () => { const v = input.value.trim(); modal.close(); resolve(v || null); };
-    modal.element.querySelector('[data-cancel]').onclick = () => { modal.close(); resolve(null); };
-    modal.element.querySelector('[data-ok]').onclick = done;
-    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') done(); });
-    modal.element.querySelector('[data-close-modal]')?.addEventListener('click', () => resolve(null));
-    setTimeout(() => input.focus(), 30);
+    const submit = () => { const v = input.value.trim(); modal.close('action'); done(v || null); };
+    modal.element.querySelector('[data-cancel]').onclick = () => { modal.close('action'); done(null); };
+    modal.element.querySelector('[data-ok]').onclick = submit;
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); });
+    setTimeout(() => { input.focus(); input.select(); }, 25);
   });
 }
 
 /* ---------- Google Drive bytes ---------- */
-async function saveBytesToDrive({ name, bytes, mime, mode = 'save', driveId = null }) {
+async function saveBytesToDrive({ name, bytes, body, mime, mode = 'save', driveId = null }) {
+  const payload = body !== undefined ? body : bytes;
   const headers = {
     'Content-Type': 'application/octet-stream',
     'X-File-Name': encodeURIComponent(name || 'Untitled'),
@@ -593,7 +822,7 @@ async function saveBytesToDrive({ name, bytes, mime, mode = 'save', driveId = nu
   };
   if (driveId) headers['X-Drive-Id'] = driveId;
   if (state.me?.csrfToken) headers['X-CSRF-Token'] = state.me.csrfToken;
-  const response = await fetch('/api/drive/save', { method: 'POST', headers, body: bytes, credentials: 'same-origin' });
+  const response = await fetch('/api/drive/save', { method: 'POST', headers, body: payload, credentials: 'same-origin' });
   const data = await response.json().catch(() => null);
   if (!response.ok) {
     const error = new Error(data?.error || 'Could not save to Google Drive.');
@@ -603,7 +832,13 @@ async function saveBytesToDrive({ name, bytes, mime, mode = 'save', driveId = nu
   return data.file;
 }
 async function fetchDriveBytes(fileId) {
-  const response = await fetch(`/api/drive/file/${encodeURIComponent(fileId)}`, { credentials: 'same-origin' });
+  const timeout = withTimeout(120_000);
+  let response;
+  try {
+    response = await fetch(`/api/drive/file/${encodeURIComponent(fileId)}`, { credentials: 'same-origin', signal: timeout.signal });
+  } finally {
+    timeout.done();
+  }
   if (!response.ok) {
     let message = 'Could not open that Drive file.';
     try { message = (await response.json()).error || message; } catch {}
@@ -622,6 +857,10 @@ function destroyWorkspace() {
     clearTimeout(ws.saveTimer);
     if (ws.loadTimer) clearInterval(ws.loadTimer);
     if (ws.fsHandler) document.removeEventListener('fullscreenchange', ws.fsHandler);
+    if (ws.iframe) {
+      if (ws.onFrameLoad) ws.iframe.removeEventListener('load', ws.onFrameLoad);
+      try { ws.iframe.src = 'about:blank'; } catch {}
+    }
     state.workspace = null;
   }
   document.querySelectorAll('.modal-backdrop').forEach((n) => n.remove());
@@ -689,7 +928,7 @@ function startLoading(ws) {
   if (help) help.hidden = true;
   ws.loadStarted = performance.now();
   if (ws.loadTimer) clearInterval(ws.loadTimer);
-  ws.loadTimer = setInterval(() => updateLoading(ws), 220);
+  ws.loadTimer = setInterval(() => updateLoading(ws), 600);
   updateLoading(ws);
 }
 function updateLoading(ws) {
@@ -714,7 +953,7 @@ function updateLoading(ws) {
     else if (seconds < 22) status.textContent = 'Still starting — large builds can take a moment on first load.';
     else status.textContent = 'Taking longer than usual. You can keep waiting, reload, or open it in a new tab.';
   }
-  if (seconds > 8 || size > 100 * 1024 * 1024 && seconds > 4) {
+  if (seconds > 8 || (size > 100 * 1024 * 1024 && seconds > 4)) {
     const help = document.getElementById('loaderHelp');
     if (help) help.hidden = false;
     const hint = document.getElementById('loaderHint');
@@ -735,7 +974,11 @@ function finishLoading(ws, text = 'Ready') {
   if (help) help.hidden = true;
   if (overlay) setTimeout(() => { if (state.workspace === ws && ws.loadId === loadId && ws.loadFinished) overlay.classList.add('is-hidden'); }, 260);
 }
-function reloadFrame(ws) {
+async function reloadFrame(ws, { confirmDirty = true } = {}) {
+  if (confirmDirty && ws.hostMode && ws.dirty) {
+    const ok = await confirmDialog('Reload app?', 'Unsaved changes inside the app may be lost.', 'Reload');
+    if (!ok) return;
+  }
   ws.ready = false;
   ws.reloading = true;
   startLoading(ws);
@@ -760,17 +1003,23 @@ function renderWorkspace(appId) {
   }
   document.body.classList.add('workspace-mode');
   const bridge = appBridge(app);
-  const hostMode = Boolean(state.me?.authenticated && bridge);
-  const params = new URLSearchParams(location.search);
-  const driveFileId = hostMode ? params.get('file') : null;
-  const compat = params.get('webgl') === '1';
   const signedIn = Boolean(state.me?.authenticated);
-  const localBanner = hostMode ? '' : bridge
-    ? `<div class="local-banner"><span>Not signed in: files open and save on your computer. ${state.me?.google?.oauthReady ? '<a href="/api/auth/google/start">Sign in with Google</a> to save them to your Drive instead.' : 'Google Drive setup is needed on this server to save to Drive.'}</span></div>`
-    : `<div class="local-banner"><span>${signedIn ? 'This upstream build saves files to your device — it has no Google Drive bridge. Save inside the app, then use “Upload saved file” to add it to your Drive.' : 'This upstream build saves files to your device. Sign in with Google to add the upload-to-Drive helper.'}</span></div>`;
+  const hostMode = Boolean(signedIn && bridge);
+  const params = new URLSearchParams(location.search);
+  const requestedFileId = params.get('file');
+  const driveFileId = hostMode ? requestedFileId : null;
+  const compat = params.get('webgl') === '1';
+  const signInHref = loginPageUrl(currentReturnTo());
+  const localBanner = hostMode
+    ? ''
+    : bridge
+      ? (requestedFileId
+          ? `<div class="local-banner"><span>Sign in with Google to open that Drive file. <a class="banner-btn" href="${esc(signInHref)}" data-route>Sign in to open</a></span></div>`
+          : `<div class="local-banner"><span>Not signed in: files open and save on your computer. ${state.me?.google?.configured ? `<a class="banner-btn" href="${esc(signInHref)}" data-route>Sign in with Google</a> to save them to your Drive instead.` : 'Google Drive setup is needed on this server to save to Drive.'}</span></div>`)
+      : `<div class="local-banner"><span>${signedIn ? 'This upstream build saves files to your device — it has no Google Drive bridge. Save inside the app, then use “Upload saved file” to add it to your Drive.' : 'This upstream build saves files to your device. Sign in with Google to add the upload-to-Drive helper.'}</span></div>`;
   const signedOutActions = bridge
-    ? (state.me?.google?.oauthReady ? `<a class="btn btn-primary btn-small ws-btn" href="/api/auth/google/start">Sign in to save to Drive</a>` : `<a class="btn btn-small ws-btn" href="/#drive-setup" data-route>Drive setup</a>`)
-    : (signedIn ? `<button class="btn btn-small ws-btn" id="wsUploadDriveBtn">Upload saved file</button>` : (state.me?.google?.oauthReady ? `<a class="btn btn-primary btn-small ws-btn" href="/api/auth/google/start">Sign in for upload helper</a>` : `<a class="btn btn-small ws-btn" href="/#drive-setup" data-route>Drive setup</a>`));
+    ? (state.me?.google?.configured ? `<a class="btn btn-primary btn-small ws-btn" href="${esc(signInHref)}" data-route>Sign in to save to Drive</a>` : `<a class="btn btn-small ws-btn" href="/login" data-route>Drive setup</a>`)
+    : (signedIn ? `<button class="btn btn-small ws-btn" id="wsUploadDriveBtn">Upload saved file</button>` : (state.me?.google?.configured ? `<a class="btn btn-primary btn-small ws-btn" href="${esc(signInHref)}" data-route>Sign in for upload helper</a>` : `<a class="btn btn-small ws-btn" href="/login" data-route>Drive setup</a>`));
   root.innerHTML = `<div class="workspace-page" id="workspacePage">
     <header class="workspace-bar">
       <a class="back-link" href="/" data-route>← Apps</a><span class="ws-divider"></span>
@@ -813,9 +1062,9 @@ function renderWorkspace(appId) {
 
   const ws = {
     app, iframe: document.getElementById('appFrame'), pageEl: document.getElementById('workspacePage'), hostMode, bridge,
-    ready: false, pendingOpen: null, currentFileId: null, currentFileName: null, dirty: false, saveTimer: null,
-    autoSave: true, lastState: null, compat, loadStarted: 0, loadTimer: null, loadFinished: false, fsHandler: null,
-    barHiddenByUser: false,
+    ready: false, pendingOpen: null, currentFileId: null, currentFileName: null, dirty: false, dirtyRev: 0, saveTimer: null,
+    saveInFlight: false, saveChain: Promise.resolve(), autoSave: true, lastState: null, compat, loadStarted: 0,
+    loadTimer: null, loadFinished: false, fsHandler: null, barHiddenByUser: false, openSeq: 0,
   };
   state.workspace = ws;
 
@@ -865,10 +1114,14 @@ function renderWorkspace(appId) {
   };
   ws.iframe.addEventListener('load', ws.onFrameLoad);
   document.getElementById('loaderReload')?.addEventListener('click', () => reloadFrame(ws));
-  document.getElementById('loaderCompat')?.addEventListener('click', () => {
+  document.getElementById('loaderCompat')?.addEventListener('click', async () => {
+    if (ws.hostMode && ws.dirty) {
+      const ok = await confirmDialog('Switch to WebGL mode?', 'Reloading will discard any unsaved changes inside the app.', 'Reload');
+      if (!ok) return;
+    }
     ws.compat = true;
     toast('Reloading with WebGL compatibility mode…');
-    reloadFrame(ws);
+    reloadFrame(ws, { confirmDirty: false });
   });
   document.getElementById('loaderDismiss')?.addEventListener('click', () => finishLoading(ws, 'Continuing…'));
   ws.iframe.src = iframeSrcFor(ws);
@@ -876,12 +1129,20 @@ function renderWorkspace(appId) {
 
   // Workspace actions
   const localInput = document.getElementById('wsLocalInput');
-  document.getElementById('wsOpenLocal')?.addEventListener('click', () => localInput?.click());
+  document.getElementById('wsOpenLocal')?.addEventListener('click', async () => {
+    if (ws.dirty) {
+      const ok = await confirmDialog('Open a local file?', 'Changes in the current file may not be saved yet.', 'Choose file');
+      if (!ok) return;
+    }
+    localInput?.click();
+  });
   localInput?.addEventListener('change', async () => {
     const file = localInput.files?.[0];
     localInput.value = '';
     if (!file) return;
+    const seq = ++ws.openSeq;
     const bytes = await file.arrayBuffer();
+    if (state.workspace !== ws || ws.openSeq !== seq) return;
     ws.currentFileId = null;
     ws.currentFileName = file.name;
     setFileLabel(ws, file.name);
@@ -900,15 +1161,16 @@ function renderWorkspace(appId) {
     if (!file) return;
     try {
       toast(`Uploading ${file.name} to your Google Drive…`);
-      const uploaded = await saveBytesToDrive({ name: file.name, bytes: await file.arrayBuffer(), mime: file.type || mimeFor(file.name), mode: 'saveAs' });
+      const uploaded = await saveBytesToDrive({ name: file.name, body: file, mime: file.type || mimeFor(file.name), mode: 'saveAs' });
       state.drive.files = [uploaded, ...state.drive.files.filter((f) => f.id !== uploaded.id)];
       toast(`Saved “${uploaded.name}” to your Google Drive.`);
     } catch (error) { handleError(error); }
   });
 
   if (hostMode && driveFileId) {
+    const seq = ++ws.openSeq;
     fetchDriveBytes(driveFileId).then(({ bytes, name }) => {
-      if (state.workspace !== ws) return;
+      if (state.workspace !== ws || ws.openSeq !== seq) return;
       ws.currentFileId = driveFileId;
       ws.currentFileName = name;
       setFileLabel(ws, name);
@@ -916,20 +1178,24 @@ function renderWorkspace(appId) {
       setSaveState(ws, 'Opening…');
       flushPendingOpen(ws);
     }).catch((error) => {
-      if (state.workspace !== ws) return;
+      if (state.workspace !== ws || ws.openSeq !== seq) return;
       handleError(error);
       setSaveState(ws, 'Could not open file', 'error');
       finishLoading(ws, 'Could not open file');
     });
   }
-  if (window.__artcraftHandoff && bridge) {
-    const handoff = window.__artcraftHandoff;
-    window.__artcraftHandoff = null;
-    ws.currentFileName = handoff.name;
-    ws.currentFileId = null;
-    setFileLabel(ws, handoff.name);
-    ws.pendingOpen = { name: handoff.name, bytes: handoff.bytes };
-    flushPendingOpen(ws);
+  if (window.__artcraftHandoff) {
+    if (bridge) {
+      const handoff = window.__artcraftHandoff;
+      window.__artcraftHandoff = null;
+      ws.currentFileName = handoff.name;
+      ws.currentFileId = null;
+      setFileLabel(ws, handoff.name);
+      ws.pendingOpen = { name: handoff.name, bytes: handoff.bytes };
+      flushPendingOpen(ws);
+    } else {
+      window.__artcraftHandoff = null;
+    }
   }
 }
 
@@ -947,32 +1213,52 @@ function toArrayBuffer(data) {
   return null;
 }
 
-async function saveFromApp(ws, message) {
+function saveFromApp(ws, message) {
+  ws.saveChain = ws.saveChain.then(() => runSaveFromApp(ws, message)).catch(() => {});
+  return ws.saveChain;
+}
+
+async function runSaveFromApp(ws, message) {
+  if (state.workspace !== ws) return;
   const bytes = toArrayBuffer(message.bytes);
-  if (!bytes) { setSaveState(ws, 'Save failed', 'error'); return; }
+  if (!bytes) {
+    setSaveState(ws, 'Save failed', 'error');
+    if (message.id) postToApp(ws, { type: `${ws.app.id}:save-failed`, id: message.id, error: 'Invalid file bytes.' });
+    return;
+  }
   const name = String(message.name || ws.currentFileName || 'Untitled');
   const isExport = Boolean(message.export);
   const isSaveAs = Boolean(message.saveAs);
   const mode = isExport ? 'export' : isSaveAs ? 'saveAs' : 'save';
   const mime = mimeFor(name);
+  const revAtStart = ws.dirtyRev;
+  ws.saveInFlight = true;
   setSaveState(ws, 'Saving to Google Drive…', 'saving');
   try {
     const file = await saveBytesToDrive({ name, bytes, mime, mode, driveId: mode === 'save' ? ws.currentFileId : null });
+    if (state.workspace !== ws) return;
     if (mode !== 'export') {
       ws.currentFileId = file.id;
       ws.currentFileName = file.name || name;
       setFileLabel(ws, ws.currentFileName);
       state.drive.files = [file, ...state.drive.files.filter((f) => f.id !== file.id)];
     }
-    ws.dirty = false;
-    clearTimeout(ws.saveTimer);
-    setSaveState(ws, `Saved to Drive · ${timeNow()}`, 'saved');
+    if (ws.dirtyRev === revAtStart) {
+      ws.dirty = false;
+      clearTimeout(ws.saveTimer);
+      setSaveState(ws, `Saved to Drive · ${timeNow()}`, 'saved');
+    } else {
+      setSaveState(ws, 'Unsaved changes');
+    }
     if (message.id) postToApp(ws, { type: `${ws.app.id}:saved`, id: message.id });
     loadDriveFiles(true).catch(() => {});
   } catch (error) {
+    if (message.id) postToApp(ws, { type: `${ws.app.id}:save-failed`, id: message.id, error: error?.message || 'Save failed.' });
     if (error?.status === 401) { handleError(error); return; }
     setSaveState(ws, 'Not saved', 'error');
     toast(error?.message || 'Could not save to Google Drive.', 'error');
+  } finally {
+    ws.saveInFlight = false;
   }
 }
 
@@ -983,6 +1269,10 @@ async function triggerAppSave(ws) {
     for (const command of ['file.save', 'doc.save']) {
       try { await apiObj.execute(command, {}); return true; } catch {}
     }
+    // Transient command error — do not permanently disable autoSave
+    if (ws.dirty) setSaveState(ws, 'Unsaved changes');
+    toast('Use File → Save or Ctrl/⌘+S inside the app — it saves to your Google Drive.');
+    return false;
   }
   ws.autoSave = false;
   if (ws.dirty) setSaveState(ws, 'Unsaved changes');
@@ -992,7 +1282,7 @@ async function triggerAppSave(ws) {
 function scheduleAutoSave(ws) {
   clearTimeout(ws.saveTimer);
   if (!ws.autoSave || !ws.dirty || !ws.hostMode) return;
-  ws.saveTimer = setTimeout(() => { if (state.workspace === ws && ws.dirty) triggerAppSave(ws); }, 2600);
+  ws.saveTimer = setTimeout(() => { if (state.workspace === ws && ws.dirty && !ws.saveInFlight) triggerAppSave(ws); }, 2600);
 }
 
 function handleAppMessage(ws, message) {
@@ -1004,18 +1294,22 @@ function handleAppMessage(ws, message) {
     ws.ready = true;
     postToApp(ws, { type: `${ws.app.id}:host`, version: '1', handoff: true, export: true });
     finishLoading(ws, 'Ready');
+    const hadPending = Boolean(ws.pendingOpen);
     flushPendingOpen(ws);
-    if (ws.currentFileId) setSaveState(ws, 'Ready', ''); else setSaveState(ws, 'New file · saves to Drive');
+    if (hadPending || ws.openSeq > 0) setSaveState(ws, 'Opening…');
+    else if (ws.currentFileId) setSaveState(ws, 'Ready', '');
+    else setSaveState(ws, 'New file · saves to Drive');
   } else if (kind === 'save') {
     saveFromApp(ws, message);
   } else if (kind === 'dirty') {
     ws.dirty = Boolean(message.dirty);
     if (ws.dirty) {
+      ws.dirtyRev += 1;
       setSaveState(ws, 'Unsaved changes');
       if (ws.autoSave) scheduleAutoSave(ws);
     } else {
       clearTimeout(ws.saveTimer);
-      if (ws.lastState?.kind !== 'saving') setSaveState(ws, ws.currentFileId ? `Saved to Drive · ${timeNow()}` : 'Ready', ws.currentFileId ? 'saved' : '');
+      if (ws.lastState?.kind !== 'saving') setSaveState(ws, ws.currentFileId ? 'No unsaved changes' : 'Ready', ws.currentFileId ? 'saved' : '');
     }
   } else if (kind === 'failed') {
     const text = message.error || 'The app could not open or save that file.';
@@ -1031,10 +1325,14 @@ function handleHandoff(ws, message) {
   const name = String(message.name || 'Untitled');
   const bytes = toArrayBuffer(message.bytes);
   const target = appForFileName(name);
-  if (!bytes || !target) { toast(`This file belongs to ${target ? target.name : 'another app'}, which isn't available here.`, 'error'); return; }
+  if (!bytes || !target || !appBridge(target)) {
+    window.__artcraftHandoff = null;
+    toast(`This file belongs to ${target ? target.name : 'another app'}, which doesn't support opening handoffs here.`, 'error');
+    return;
+  }
   postToApp(ws, { type: `${ws.app.id}:handoff-done`, name, app: target.id });
   window.__artcraftHandoff = { name, bytes };
-  navigate(`/workspace/${target.id}`);
+  navigate(`/workspace/${encodeURIComponent(target.id)}`);
 }
 
 async function openDrivePicker(ws) {
@@ -1048,24 +1346,34 @@ async function openDrivePicker(ws) {
   const body = files.length
     ? `<div class="picker-list">${files.map((file) => {
         const app = file.appId ? appById(file.appId) : null;
-        const openable = app && appBridge(app);
-        return `<button class="picker-row" data-pick="${esc(file.id)}" ${openable ? '' : 'disabled'}>${fileIconHtml(file)}<span style="min-width:0;flex:1"><span class="file-name">${esc(file.name)}</span><span class="meta" style="display:block">${esc(app?.name || file.ext || 'File')} · ${fmtBytes(file.size)} · ${fmtDate(file.modifiedTime)}${openable ? '' : ' · device-save app'}</span></span><span class="muted tiny">${openable || !app ? 'Open' : 'Not supported'}</span></button>`;
+        const openable = Boolean(app && appBridge(app));
+        const actionLabel = openable ? (app.id === ws.app.id ? 'Open' : `Open in ${app.name}`) : 'Unsupported';
+        return `<button class="picker-row" data-pick="${esc(file.id)}" ${openable ? '' : 'disabled'}>${fileIconHtml(file)}<span style="min-width:0;flex:1"><span class="file-name">${esc(file.name)}</span><span class="meta" style="display:block">${esc(app?.name || file.ext || 'File')} · ${fmtBytes(file.size)} · ${fmtDate(file.modifiedTime)}${openable ? '' : ' · no Drive bridge'}</span></span><span class="muted tiny">${esc(actionLabel)}</span></button>`;
       }).join('')}</div>`
     : `<div class="empty"><strong>No files in ArtCraft yet</strong>Save from an app first, or upload from the Google Drive page.</div>`;
   const modal = openModal({ title: 'Open from Google Drive', subtitle: 'Choose a file from the ArtCraft folder in your Drive.', body, wide: true, actions: `<button class="btn" data-close-modal>Cancel</button>` });
   modal.element.querySelectorAll('[data-pick]').forEach((btn) => btn.addEventListener('click', async () => {
     const file = files.find((f) => f.id === btn.dataset.pick);
     if (!file) return;
-    modal.close();
+    modal.close('action');
+    const targetApp = file.appId ? appById(file.appId) : null;
+    if (targetApp && targetApp.id !== ws.app.id && appBridge(targetApp)) {
+      navigate(`/workspace/${encodeURIComponent(targetApp.id)}?file=${encodeURIComponent(file.id)}`);
+      return;
+    }
+    const seq = ++ws.openSeq;
     try {
       setSaveState(ws, 'Opening from Drive…');
       const { bytes, name } = await fetchDriveBytes(file.id);
+      if (state.workspace !== ws || ws.openSeq !== seq) return;
       ws.currentFileId = file.id;
       ws.currentFileName = name;
       setFileLabel(ws, name);
       ws.pendingOpen = { name, bytes };
       flushPendingOpen(ws);
-    } catch (error) { handleError(error); }
+    } catch (error) {
+      if (state.workspace === ws && ws.openSeq === seq) handleError(error);
+    }
   }));
 }
 
@@ -1074,6 +1382,7 @@ function navigate(path, { replace = false } = {}) {
   if (state.workspace?.hostMode && state.workspace.dirty) {
     if (!window.confirm('This file has unsaved changes. Leave anyway?')) return;
   }
+  window.__artcraftHandoff = window.__artcraftHandoff && path.startsWith('/workspace/') ? window.__artcraftHandoff : null;
   if (replace) history.replaceState({}, '', path); else history.pushState({}, '', path);
   render();
   const hashIndex = path.indexOf('#');
@@ -1085,49 +1394,61 @@ function navigate(path, { replace = false } = {}) {
 function render() {
   const path = location.pathname;
   if (path.startsWith('/workspace/')) {
-    renderWorkspace(decodeURIComponent(path.slice('/workspace/'.length).split('/')[0] || ''));
+    const raw = path.slice('/workspace/'.length).split('/')[0] || '';
+    let appId = raw;
+    try { appId = decodeURIComponent(raw); } catch {}
+    renderWorkspace(appId);
   } else if (path === '/drive') renderDrive();
   else if (path === '/privacy') renderPrivacy();
+  else if (path === '/login' || path === '/signin') renderLogin();
   else renderHome();
 }
 
 function handleQueryMessages() {
   const params = new URLSearchParams(location.search);
+  let dirtyUrl = false;
   if (params.has('connected')) {
-    toast('Google Drive connected. Files you save now go into your Drive.');
-    history.replaceState({}, '', '/');
+    if (state.me?.authenticated) toast('Google Drive connected. Files you save now go into your Drive.');
+    params.delete('connected');
+    dirtyUrl = true;
   }
+  const onLogin = location.pathname === '/login' || location.pathname === '/signin';
   const code = params.get('google');
-  if (code) {
-    const messages = {
-      not_configured: 'Google Drive is not configured on this server yet.',
-      setup_required: 'Google Drive needs the redirect URI added in Google Cloud Console first.',
-      state: 'That sign-in link expired. Please try again.',
-      denied: 'Google sign-in was cancelled.',
-      refresh_token: 'Google did not return a reusable token. Please sign in again.',
-      error: 'Google sign-in could not complete. Please try again.',
-    };
-    toast(messages[code] || 'Google sign-in could not complete.', 'error');
-    history.replaceState({}, '', '/');
+  if (code && !onLogin) {
+    toast(OAUTH_MESSAGES[code] || OAUTH_MESSAGES.error, 'error');
+    params.delete('google');
+    dirtyUrl = true;
   }
-  if (params.has('expired')) { toast('Your Google session ended. Please sign in again.', 'error'); history.replaceState({}, '', '/'); }
+  if (params.has('expired') && !onLogin) {
+    toast('Your Google session ended. Please sign in again.', 'error');
+    params.delete('expired');
+    dirtyUrl = true;
+  }
+  if (dirtyUrl) {
+    const qs = params.toString();
+    history.replaceState({}, '', `${location.pathname}${qs ? '?' + qs : ''}${location.hash}`);
+  }
 }
 
 function setupProbePoll() {
-  clearInterval(state.probeTimer);
+  clearTimeout(state.probeTimer);
   const g = state.me?.google;
-  if (!g?.configured || g.oauthReady || state.me.authenticated) return;
-  state.probeTimer = setInterval(async () => {
-    if (document.hidden) return;
+  if (!g?.configured || state.me?.authenticated) return;
+  const runProbe = async () => {
+    if (document.hidden || state.me?.authenticated || state.probeAttempts >= 8) return;
+    state.probeAttempts += 1;
     try {
-      const status = await api('/api/google/status');
-      if (status.oauthReady) {
-        state.me.google = status;
-        clearInterval(state.probeTimer);
-        if (!state.workspace) { if (location.pathname === '/drive') renderDrive(); else if (location.pathname === '/') renderHome(); }
+      const status = await api('/api/google/status', { timeoutMs: 8_000 });
+      state.me.google = { ...status, probeChecked: true };
+      if (!state.workspace && (location.pathname === '/' || location.pathname === '/drive' || location.pathname === '/login' || location.pathname === '/signin')) {
+        if (!status.oauthReady && status.reason === 'redirect_uri_mismatch') render();
       }
+      if (status.oauthReady) return;
     } catch {}
-  }, 12_000);
+    const delay = Math.min(60_000, 12_000 * state.probeAttempts);
+    state.probeTimer = setTimeout(runProbe, delay);
+  };
+  state.probeTimer = setTimeout(runProbe, 2_500);
 }
 
 async function init() {
@@ -1143,12 +1464,21 @@ async function init() {
     return;
   }
   handleQueryMessages();
-  if (state.me.authenticated) {
-    try { await loadDriveFiles(true); } catch (error) { if (error?.status === 401) { state.me.authenticated = false; state.me.user = null; state.me.csrfToken = null; } }
-  }
   bindGlobalEvents();
-  setupProbePoll();
   render();
+  setupProbePoll();
+  if (state.me.authenticated && location.pathname !== '/drive' && !location.pathname.startsWith('/workspace/')) {
+    loadDriveFiles(false).then(() => {
+      if (!state.workspace && location.pathname === '/') renderHome();
+    }).catch((error) => {
+      if (error?.status === 401) {
+        state.me.authenticated = false;
+        state.me.user = null;
+        state.me.csrfToken = null;
+        if (!state.workspace) render();
+      }
+    });
+  }
 }
 
 let globalBound = false;
