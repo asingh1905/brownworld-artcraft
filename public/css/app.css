@@ -255,6 +255,16 @@ body.workspace-mode { overflow: hidden; }
 .save-state.error { color: var(--danger); border-color: #dcc0bc; background: #fbefed; }
 .ws-actions { display: flex; align-items: center; gap: 4px; margin-left: auto; flex: none; }
 .ws-btn { padding: 6px 9px; min-height: 32px; font-size: 12px; border-radius: 8px; white-space: nowrap; }
+.ws-select { height: 32px; padding: 0 8px; font-size: 12px; font-weight: 550; border-radius: 8px; border: 1px solid var(--line-2); background: var(--raised); color: var(--ink); cursor: pointer; max-width: 145px; }
+.ws-select:focus { border-color: var(--pine); outline: none; }
+.save-choice-meta { margin-bottom: 12px; }
+.save-dest-grid { display: grid; gap: 8px; }
+.save-dest-card { display: grid; gap: 3px; text-align: left; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line-2); background: var(--raised); cursor: pointer; transition: border-color .14s, background .14s, transform .1s; }
+.save-dest-card:hover { border-color: var(--pine); background: var(--pine-soft); transform: translateY(-1px); }
+.save-dest-card strong { font-size: 13.5px; color: var(--ink); }
+.save-dest-card span { font-size: 12px; color: var(--ink-2); line-height: 1.45; }
+.save-remember { display: flex; align-items: center; gap: 8px; margin-top: 12px; font-size: 12.5px; color: var(--ink-2); cursor: pointer; }
+.save-remember input { width: 16px; height: 16px; accent-color: var(--pine); }
 .local-banner { padding: 7px 14px; background: var(--amber-soft); border-bottom: 1px solid #e3d2b2; font-size: 12px; color: #5b4b2e; display: flex; align-items: center; gap: 8px 12px; justify-content: center; flex-wrap: wrap; text-align: center; line-height: 1.5; }
 .local-banner .banner-btn { color: var(--pine-deep); font-weight: 650; text-decoration: underline; text-underline-offset: 2px; background: none; border: 0; padding: 0; }
 .app-frame-wrap { position: relative; flex: 1; min-height: 0; width: 100%; display: flex; }

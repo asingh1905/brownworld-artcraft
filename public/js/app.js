@@ -1010,16 +1010,31 @@ function renderWorkspace(appId) {
   const driveFileId = hostMode ? requestedFileId : null;
   const compat = params.get('webgl') === '1';
   const signInHref = loginPageUrl(currentReturnTo());
+  const saveDest = getSaveDest();
   const localBanner = hostMode
     ? ''
     : bridge
       ? (requestedFileId
           ? `<div class="local-banner"><span>Sign in with Google to open that Drive file. <a class="banner-btn" href="${esc(signInHref)}" data-route>Sign in to open</a></span></div>`
-          : `<div class="local-banner"><span>Not signed in: files open and save on your computer. ${state.me?.google?.configured ? `<a class="banner-btn" href="${esc(signInHref)}" data-route>Sign in with Google</a> to save them to your Drive instead.` : 'Google Drive setup is needed on this server to save to Drive.'}</span></div>`)
-      : `<div class="local-banner"><span>${signedIn ? 'This upstream build saves files to your device — it has no Google Drive bridge. Save inside the app, then use “Upload saved file” to add it to your Drive.' : 'This upstream build saves files to your device. Sign in with Google to add the upload-to-Drive helper.'}</span></div>`;
-  const signedOutActions = bridge
-    ? (state.me?.google?.configured ? `<a class="btn btn-primary btn-small ws-btn" href="${esc(signInHref)}" data-route>Sign in to save to Drive</a>` : `<a class="btn btn-small ws-btn" href="/login" data-route>Drive setup</a>`)
-    : (signedIn ? `<button class="btn btn-small ws-btn" id="wsUploadDriveBtn">Upload saved file</button>` : (state.me?.google?.configured ? `<a class="btn btn-primary btn-small ws-btn" href="${esc(signInHref)}" data-route>Sign in for upload helper</a>` : `<a class="btn btn-small ws-btn" href="/login" data-route>Drive setup</a>`));
+          : `<div class="local-banner"><span>Not signed in: saves download directly to your computer. ${state.me?.google?.configured ? `<a class="banner-btn" href="${esc(signInHref)}" data-route>Sign in with Google</a> to also save or export to Google Drive.` : ''}</span></div>`)
+      : `<div class="local-banner"><span><strong>${esc(app.name)}</strong> saves directly to your computer. ${signedIn ? 'After saving/exporting inside the app, click <strong>Upload to Drive</strong> to store or edit it in your ArtCraft Drive folder.' : `Want to back up to Drive? <a class="banner-btn" href="${esc(signInHref)}" data-route>Sign in with Google</a>.`}</span></div>`;
+  const bridgeHostActions = `
+    <button class="btn btn-quiet btn-small ws-btn" id="wsDriveBtn" title="Open from Google Drive">Drive files</button>
+    <button class="btn btn-quiet btn-small ws-btn" id="wsOpenLocal" title="Open a file from your computer">Open PC</button>
+    <select id="wsSaveDest" class="ws-select" aria-label="Where to save files" title="Choose where Save/Export sends files">
+      <option value="ask" ${saveDest === 'ask' ? 'selected' : ''}>Save: Ask me</option>
+      <option value="drive" ${saveDest === 'drive' ? 'selected' : ''}>Save: Drive</option>
+      <option value="device" ${saveDest === 'device' ? 'selected' : ''}>Save: Computer</option>
+    </select>
+    <button class="btn btn-primary btn-small ws-btn" id="wsSaveBtn" title="Save or export your file">Save / Export</button>
+    <button class="btn btn-quiet btn-small ws-btn" id="wsDownloadBtn" title="Download the last saved/exported copy to your computer">Download PC</button>
+  `;
+  const nonBridgeActions = signedIn
+    ? `<button class="btn btn-quiet btn-small ws-btn" id="wsDriveBtn" title="View or manage your ArtCraft Drive files">Drive files</button><button class="btn btn-primary btn-small ws-btn" id="wsUploadDriveBtn" title="Upload a saved file from your computer to Google Drive">Upload to Drive</button>`
+    : (state.me?.google?.configured ? `<a class="btn btn-primary btn-small ws-btn" href="${esc(signInHref)}" data-route>Sign in for Drive</a>` : `<a class="btn btn-small ws-btn" href="/login" data-route>Drive setup</a>`);
+  const signedOutBridgeActions = state.me?.google?.configured
+    ? `<a class="btn btn-primary btn-small ws-btn" href="${esc(signInHref)}" data-route>Sign in for Drive</a>`
+    : `<a class="btn btn-small ws-btn" href="/login" data-route>Drive setup</a>`;
   root.innerHTML = `<div class="workspace-page" id="workspacePage">
     <header class="workspace-bar">
       <a class="back-link" href="/" data-route>← Apps</a><span class="ws-divider"></span>
@@ -1027,7 +1042,7 @@ function renderWorkspace(appId) {
       <span class="ws-file" id="wsFile">${hostMode ? (driveFileId ? 'Opening from Drive…' : 'New file') : (bridge ? 'On this computer' : 'Saves to this device')}</span>
       <span class="save-state" id="wsSaveState">${hostMode ? 'Preparing…' : (bridge ? 'Local file mode' : 'Device save')}</span>
       <div class="ws-actions">
-        ${hostMode ? `<button class="btn btn-quiet btn-small ws-btn" id="wsDriveBtn">Drive files</button><button class="btn btn-quiet btn-small ws-btn" id="wsOpenLocal">Open from computer</button><button class="btn btn-quiet btn-small ws-btn" id="wsSaveBtn">Save</button>` : signedOutActions}
+        ${hostMode ? bridgeHostActions : (bridge ? signedOutBridgeActions : nonBridgeActions)}
         <button class="btn btn-quiet btn-small ws-btn" id="wsFullscreen" title="Full screen">Full screen</button>
         <button class="btn btn-quiet btn-small ws-btn" id="wsHideBar" title="Hide toolbar">Hide bar</button>
         <a class="btn btn-quiet btn-small ws-btn" href="/apps/${encodeURIComponent(app.id)}/" target="_blank" rel="noopener">New tab ↗</a>
@@ -1150,7 +1165,22 @@ function renderWorkspace(appId) {
     flushPendingOpen(ws);
     if (!ws.ready) setSaveState(ws, 'Opening…');
   });
-  document.getElementById('wsSaveBtn')?.addEventListener('click', () => triggerAppSave(ws));
+  document.getElementById('wsSaveDest')?.addEventListener('change', (e) => {
+    const dest = setSaveDest(e.target.value);
+    toast(dest === 'ask' ? 'ArtCraft will ask where to save/export each time.' : (dest === 'drive' ? 'Saves & exports will go to Google Drive.' : 'Saves & exports will download to your computer.'));
+  });
+  document.getElementById('wsSaveBtn')?.addEventListener('click', () => openSaveExportMenu(ws));
+  document.getElementById('wsDownloadBtn')?.addEventListener('click', () => {
+    if (ws.lastSavedBytes) {
+      downloadBytesToDevice(ws.lastSavedBytes, ws.lastSavedName || ws.currentFileName || 'Untitled', mimeFor(ws.lastSavedName || ws.currentFileName));
+      toast(`Downloaded “${ws.lastSavedName || ws.currentFileName || 'Untitled'}” to your computer.`);
+    } else if (ws.currentFileId) {
+      window.location.href = `/api/drive/file/${encodeURIComponent(ws.currentFileId)}?download=1`;
+      toast('Downloading current file from Google Drive…');
+    } else {
+      toast('Save or export inside the app first, then choose Download to Computer.');
+    }
+  });
   document.getElementById('wsDriveBtn')?.addEventListener('click', () => openDrivePicker(ws));
   const uploadDriveBtn = document.getElementById('wsUploadDriveBtn');
   const uploadDriveInput = document.getElementById('wsUploadDriveInput');
@@ -1207,6 +1237,84 @@ function flushPendingOpen(ws) {
   postToApp(ws, { type: `${ws.app.id}:open`, name, bytes }, [bytes]);
 }
 
+function getSaveDest() {
+  try {
+    const v = localStorage.getItem('artcraft_save_dest');
+    if (v === 'drive' || v === 'device' || v === 'ask') return v;
+  } catch {}
+  return 'ask';
+}
+function setSaveDest(dest) {
+  const safe = (dest === 'drive' || dest === 'device' || dest === 'ask') ? dest : 'ask';
+  try { localStorage.setItem('artcraft_save_dest', safe); } catch {}
+  return safe;
+}
+function downloadBytesToDevice(bytes, name, mime) {
+  const blob = new Blob([bytes], { type: mime || mimeFor(name) || 'application/octet-stream' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name || 'Untitled';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+function promptSaveChoice({ name, size, mode, defaultDest = 'ask' }) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const done = (val) => { if (settled) return; settled = true; resolve(val); };
+    const isExport = mode === 'export';
+    const title = isExport ? 'Export file — choose destination' : (mode === 'saveAs' ? 'Save copy — choose destination' : 'Save file — choose destination');
+    const body = `
+      <div class="form-row">
+        <label for="saveChoiceName">File name</label>
+        <input class="field" id="saveChoiceName" value="${esc(name)}" maxlength="180">
+      </div>
+      <div class="save-choice-meta muted tiny">Size: ${fmtBytes(size)} · Format: ${esc((extOf(name) || 'file').toUpperCase())}</div>
+      <div class="save-dest-grid">
+        <button type="button" class="save-dest-card" data-dest="drive">
+          <strong>Save to Google Drive</strong>
+          <span>Stores inside your ArtCraft folder in Drive. Edit or share anywhere.</span>
+        </button>
+        <button type="button" class="save-dest-card" data-dest="device">
+          <strong>Download to Computer</strong>
+          <span>Saves directly to your Downloads folder. Nothing sent to Drive.</span>
+        </button>
+        <button type="button" class="save-dest-card" data-dest="both">
+          <strong>Save to Both</strong>
+          <span>Saves to Google Drive and downloads a copy to your computer.</span>
+        </button>
+      </div>
+      <label class="save-remember"><input type="checkbox" id="saveRememberChoice"> Remember my choice (you can change it anytime in the top bar)</label>
+    `;
+    const modal = openModal({
+      title,
+      subtitle: 'Pick where this file should go.',
+      body,
+      actions: `<button class="btn" data-cancel>Cancel</button>`,
+      onClose: () => done(null),
+    });
+    const nameInput = modal.element.querySelector('#saveChoiceName');
+    const rem = modal.element.querySelector('#saveRememberChoice');
+    modal.element.querySelector('[data-cancel]').onclick = () => { modal.close('action'); done(null); };
+    modal.element.querySelectorAll('[data-dest]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const dest = btn.dataset.dest;
+        const finalName = (nameInput.value || '').trim() || name || 'Untitled';
+        if (rem.checked && (dest === 'drive' || dest === 'device')) {
+          setSaveDest(dest);
+          const sel = document.getElementById('wsSaveDest');
+          if (sel) sel.value = dest;
+        }
+        modal.close('action');
+        done({ dest, name: finalName });
+      });
+    });
+    setTimeout(() => nameInput?.focus(), 20);
+  });
+}
+
 function toArrayBuffer(data) {
   if (data instanceof ArrayBuffer) return data;
   if (ArrayBuffer.isView(data)) return data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength);
@@ -1226,30 +1334,66 @@ async function runSaveFromApp(ws, message) {
     if (message.id) postToApp(ws, { type: `${ws.app.id}:save-failed`, id: message.id, error: 'Invalid file bytes.' });
     return;
   }
-  const name = String(message.name || ws.currentFileName || 'Untitled');
+  const origName = String(message.name || ws.currentFileName || 'Untitled');
   const isExport = Boolean(message.export);
   const isSaveAs = Boolean(message.saveAs);
   const mode = isExport ? 'export' : isSaveAs ? 'saveAs' : 'save';
-  const mime = mimeFor(name);
+  ws.lastSavedBytes = bytes.slice(0);
+  ws.lastSavedName = origName;
+
+  // Determine destination (unless forced by explicit toolbar action)
+  let dest = message._forceDest || getSaveDest();
+  let finalName = origName;
+  if (dest === 'ask' && !message._autoSave) {
+    const choice = await promptSaveChoice({ name: origName, size: bytes.byteLength, mode });
+    if (!choice) {
+      setSaveState(ws, ws.dirty ? 'Unsaved changes' : 'Ready');
+      if (message.id) postToApp(ws, { type: `${ws.app.id}:save-failed`, id: message.id, error: 'Cancelled by user.' });
+      return;
+    }
+    dest = choice.dest;
+    finalName = choice.name;
+    ws.lastSavedName = finalName;
+  } else if (dest === 'ask' && message._autoSave) {
+    dest = 'drive';
+  }
+
+  const mime = mimeFor(finalName);
   const revAtStart = ws.dirtyRev;
   ws.saveInFlight = true;
-  setSaveState(ws, 'Saving to Google Drive…', 'saving');
   try {
-    const file = await saveBytesToDrive({ name, bytes, mime, mode, driveId: mode === 'save' ? ws.currentFileId : null });
+    if (dest === 'device') {
+      downloadBytesToDevice(bytes, finalName, mime);
+      if (ws.dirtyRev === revAtStart) {
+        ws.dirty = false;
+        clearTimeout(ws.saveTimer);
+        setSaveState(ws, `Downloaded · ${timeNow()}`, 'saved');
+      }
+      toast(`Downloaded “${finalName}” to your computer.`);
+      if (message.id) postToApp(ws, { type: `${ws.app.id}:saved`, id: message.id });
+      return;
+    }
+
+    setSaveState(ws, dest === 'both' ? 'Saving to Drive & PC…' : 'Saving to Google Drive…', 'saving');
+    const file = await saveBytesToDrive({ name: finalName, bytes, mime, mode, driveId: mode === 'save' ? ws.currentFileId : null });
     if (state.workspace !== ws) return;
     if (mode !== 'export') {
       ws.currentFileId = file.id;
-      ws.currentFileName = file.name || name;
+      ws.currentFileName = file.name || finalName;
       setFileLabel(ws, ws.currentFileName);
       state.drive.files = [file, ...state.drive.files.filter((f) => f.id !== file.id)];
+    }
+    if (dest === 'both') {
+      downloadBytesToDevice(bytes, file.name || finalName, mime);
     }
     if (ws.dirtyRev === revAtStart) {
       ws.dirty = false;
       clearTimeout(ws.saveTimer);
-      setSaveState(ws, `Saved to Drive · ${timeNow()}`, 'saved');
+      setSaveState(ws, dest === 'both' ? `Saved to Drive + PC · ${timeNow()}` : `Saved to Drive · ${timeNow()}`, 'saved');
     } else {
       setSaveState(ws, 'Unsaved changes');
     }
+    toast(dest === 'both' ? `Saved “${file.name || finalName}” to Drive and downloaded to your computer.` : `Saved “${file.name || finalName}” to Google Drive.`);
     if (message.id) postToApp(ws, { type: `${ws.app.id}:saved`, id: message.id });
     loadDriveFiles(true).catch(() => {});
   } catch (error) {
@@ -1262,27 +1406,97 @@ async function runSaveFromApp(ws, message) {
   }
 }
 
-async function triggerAppSave(ws) {
+function openSaveExportMenu(ws) {
+  if (!ws?.hostMode) return;
+  const currentDest = getSaveDest();
+  const hasCurrent = Boolean(ws.currentFileId);
+  const body = `
+    <div class="save-dest-grid">
+      <button type="button" class="save-dest-card" data-act="trigger-ask">
+        <strong>Save / Export (Choose destination)</strong>
+        <span>Triggers save inside ${esc(ws.app.name)} and lets you pick Drive, Computer, or Both.</span>
+      </button>
+      <button type="button" class="save-dest-card" data-act="trigger-drive">
+        <strong>Save straight to Google Drive</strong>
+        <span>Updates the file inside your ArtCraft folder in Google Drive.</span>
+      </button>
+      <button type="button" class="save-dest-card" data-act="trigger-device">
+        <strong>Download / Export to Computer</strong>
+        <span>Downloads the file straight to your computer without uploading to Drive.</span>
+      </button>
+      <button type="button" class="save-dest-card" data-act="trigger-both">
+        <strong>Save to Drive + Download Copy</strong>
+        <span>Keeps a copy in Google Drive and downloads one to your computer.</span>
+      </button>
+      ${hasCurrent ? `<button type="button" class="save-dest-card" data-act="rename-current">
+        <strong>Rename current Drive file</strong>
+        <span>Currently named “${esc(ws.currentFileName || 'Untitled')}”.</span>
+      </button>` : ''}
+    </div>
+    <p class="tiny muted" style="margin:12px 0 0;">Default on Ctrl/⌘+S: <strong>${currentDest === 'ask' ? 'Ask me every time' : (currentDest === 'drive' ? 'Google Drive' : 'Computer download')}</strong> (change in the top toolbar).</p>
+  `;
+  const modal = openModal({
+    title: 'Save & Export Options',
+    subtitle: `${ws.app.name} · ${ws.currentFileName || 'New file'}`,
+    body,
+    actions: `<button class="btn" data-close-modal>Close</button>`,
+  });
+  modal.element.querySelectorAll('[data-act]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const act = btn.dataset.act;
+      modal.close('action');
+      if (act === 'rename-current' && ws.currentFileId) {
+        const nextName = await promptDialog('Rename Drive file', 'New file name', ws.currentFileName || 'Untitled');
+        if (!nextName || nextName === ws.currentFileName) return;
+        try {
+          await api(`/api/drive/file/${encodeURIComponent(ws.currentFileId)}`, { method: 'PATCH', body: { name: nextName } });
+          ws.currentFileName = nextName;
+          setFileLabel(ws, nextName);
+          toast(`Renamed to “${nextName}”.`);
+          loadDriveFiles(true).catch(() => {});
+        } catch (err) { handleError(err); }
+        return;
+      }
+      const forceMap = {
+        'trigger-ask': 'ask',
+        'trigger-drive': 'drive',
+        'trigger-device': 'device',
+        'trigger-both': 'both',
+      };
+      ws.nextSaveDest = forceMap[act] || null;
+      const triggered = await triggerAppSave(ws, { interactive: true });
+      if (!triggered && ws.lastSavedBytes) {
+        ws.nextSaveDest = null;
+        await runSaveFromApp(ws, {
+          name: ws.lastSavedName || ws.currentFileName || 'Untitled',
+          bytes: ws.lastSavedBytes,
+          _forceDest: forceMap[act] || 'ask',
+        });
+      }
+    });
+  });
+}
+
+async function triggerAppSave(ws, { interactive = false } = {}) {
   if (!ws?.hostMode) return false;
   const apiObj = ws.iframe?.contentWindow?.[ws.app.id];
   if (apiObj && typeof apiObj.execute === 'function') {
     for (const command of ['file.save', 'doc.save']) {
       try { await apiObj.execute(command, {}); return true; } catch {}
     }
-    // Transient command error — do not permanently disable autoSave
     if (ws.dirty) setSaveState(ws, 'Unsaved changes');
-    toast('Use File → Save or Ctrl/⌘+S inside the app — it saves to your Google Drive.');
+    if (interactive) toast('Now press File → Save (or Ctrl/⌘+S) inside the app to complete your choice.');
     return false;
   }
   ws.autoSave = false;
   if (ws.dirty) setSaveState(ws, 'Unsaved changes');
-  toast('Use File → Save or Ctrl/⌘+S inside the app — it saves to your Google Drive.');
+  toast('Use File → Save or Ctrl/⌘+S inside the app — ArtCraft will route it to Drive or your computer.');
   return false;
 }
 function scheduleAutoSave(ws) {
   clearTimeout(ws.saveTimer);
-  if (!ws.autoSave || !ws.dirty || !ws.hostMode) return;
-  ws.saveTimer = setTimeout(() => { if (state.workspace === ws && ws.dirty && !ws.saveInFlight) triggerAppSave(ws); }, 2600);
+  if (!ws.autoSave || !ws.dirty || !ws.hostMode || getSaveDest() !== 'drive') return;
+  ws.saveTimer = setTimeout(() => { if (state.workspace === ws && ws.dirty && !ws.saveInFlight && getSaveDest() === 'drive') triggerAppSave(ws); }, 4000);
 }
 
 function handleAppMessage(ws, message) {
@@ -1300,7 +1514,9 @@ function handleAppMessage(ws, message) {
     else if (ws.currentFileId) setSaveState(ws, 'Ready', '');
     else setSaveState(ws, 'New file · saves to Drive');
   } else if (kind === 'save') {
-    saveFromApp(ws, message);
+    const msg = ws.nextSaveDest ? { ...message, _forceDest: ws.nextSaveDest } : message;
+    ws.nextSaveDest = null;
+    saveFromApp(ws, msg);
   } else if (kind === 'dirty') {
     ws.dirty = Boolean(message.dirty);
     if (ws.dirty) {
@@ -1336,7 +1552,7 @@ function handleHandoff(ws, message) {
 }
 
 async function openDrivePicker(ws) {
-  if (!ws?.hostMode) return;
+  if (!state.me?.authenticated) { navigate(loginPageUrl(currentReturnTo())); return; }
   if (ws.dirty) {
     const ok = await confirmDialog('Open another file?', 'Changes in the current file may not be saved yet. Save it first with Ctrl/⌘+S if needed.', 'Open anyway');
     if (!ok) return;
