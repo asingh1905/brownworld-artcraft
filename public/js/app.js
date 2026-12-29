@@ -217,7 +217,7 @@ function headerHtml(active) {
     right = `<a class="btn btn-small" href="/login" data-route>Connect Drive</a>`;
   }
   return `<header class="site-header"><div class="header-inner">
-    <a class="brand" href="/" data-route><span class="brand-mark">A</span><strong>ArtCraft</strong><span>by BrownWorld</span></a>
+    <a class="brand" href="/" data-route><img class="brand-logo" src="/assets/brand-logo-192.png" alt="BrownWorld ArtCraft" width="36" height="36"><strong>BrownWorld ArtCraft</strong></a>
     <nav class="site-nav" aria-label="Main">
       <a class="nav-link ${active === 'apps' ? 'active' : ''}" href="/" data-route>Apps</a>
       <a class="nav-link ${active === 'drive' ? 'active' : ''}" href="/drive" data-route>Google Drive</a>
@@ -254,7 +254,7 @@ function googleButtonHtml(label = 'Sign in with Google', { returnTo = currentRet
 
 function footerHtml() {
   return `<footer class="site-footer">
-    <div>ArtCraft apps are open-source projects by <a href="https://github.com/storytold" target="_blank" rel="noopener">storytold</a>, served unmodified from their official web releases (MIT / Apache-2.0). Builds update from GitHub releases.${state.appsUpdatedAt ? ` Last updated ${esc(fmtDate(state.appsUpdatedAt))}.` : ''}</div>
+    <div>BrownWorld ArtCraft serves open-source apps by <a href="https://github.com/storytold" target="_blank" rel="noopener">storytold</a>, served unmodified from their official web releases (MIT / Apache-2.0). Builds update from GitHub releases.${state.appsUpdatedAt ? ` Last updated ${esc(fmtDate(state.appsUpdatedAt))}.` : ''}</div>
     <div><a href="/privacy" data-route>Privacy &amp; Google permissions</a> · <a href="/login" data-route>Sign in</a> · <a href="https://github.com/asingh1905/brownworld-artcraft" target="_blank" rel="noopener">source &amp; setup guide</a></div>
   </footer>`;
 }
@@ -313,7 +313,7 @@ function renderHome() {
     <main class="page">
       <section class="hero">
         <div class="hero-copy">
-          <p class="eyebrow">Official ArtCraft apps · in your browser</p>
+          <p class="eyebrow">BrownWorld ArtCraft · creative web studio</p>
           <h1>Your studio, <em>right here.</em></h1>
           <p class="lead">The real open-source Craft apps — documents, spreadsheets, slides, PDFs, photos, vector art, video, audio and CAD — served unmodified from their official web releases. Work in the app; signed-in saves go straight to your own Google Drive.</p>
           <div class="hero-actions">
@@ -418,7 +418,7 @@ function renderLogin() {
       <div class="login-wrap">
         <div class="login-card">
           <p class="eyebrow">Google Drive connection</p>
-          <h1>Sign in to ArtCraft</h1>
+          <h1>Sign in to BrownWorld ArtCraft</h1>
           <p>Connect your Google account so supported apps open and save files directly inside an <strong>ArtCraft</strong> folder in your own Drive.</p>
           ${body}
         </div>
@@ -536,8 +536,8 @@ function renderPrivacy() {
   root.innerHTML = `${headerHtml('privacy')}
     <main class="page"><article class="prose">
       <p class="eyebrow">Non-sensitive details, plainly explained</p>
-      <h1>Privacy, Google access &amp; how this host works</h1>
-      <p class="lead">ArtCraft is a host page for the official open-source ArtCraft web apps. It does not have user accounts, a document database, or a personal cloud. Your files live where you choose: in your own Google Drive (when signed in) or on your device.</p>
+      <h1>Privacy, Google access &amp; BrownWorld ArtCraft</h1>
+      <p class="lead">BrownWorld ArtCraft is a launcher for the official open-source Craft web apps. It does not have user accounts, a document database, or a personal cloud. Your files live where you choose: in your own Google Drive (when signed in) or on your device.</p>
 
       <section>
         <h2>What Google permissions we request</h2>
@@ -1054,7 +1054,7 @@ function renderWorkspace(appId) {
       <div class="app-loading" id="appLoading" role="status" aria-live="polite">
         <div class="loader-card">
           ${iconHtml(app, 'app-icon')}
-          <div class="loader-eyebrow">Official ArtCraft web build${app.version ? ' · v' + esc(app.version) : ''}</div>
+          <div class="loader-eyebrow">BrownWorld ArtCraft web build${app.version ? ' · v' + esc(app.version) : ''}</div>
           <h2>${esc(app.name)}</h2>
           <p class="loader-status" id="loaderStatus">Starting ${esc(app.name)}…</p>
           <div class="load-track"><div class="load-fill" id="loaderFill"></div></div>
@@ -1607,17 +1607,22 @@ function navigate(path, { replace = false } = {}) {
     setTimeout(() => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60);
   }
 }
+function setPageTitle(title) {
+  document.title = title ? `${title} — BrownWorld ArtCraft` : 'BrownWorld ArtCraft — Creative Web Studio in Your Browser';
+}
 function render() {
   const path = location.pathname;
   if (path.startsWith('/workspace/')) {
     const raw = path.slice('/workspace/'.length).split('/')[0] || '';
     let appId = raw;
     try { appId = decodeURIComponent(raw); } catch {}
+    const app = appById(appId);
+    setPageTitle(app ? app.name : 'Workspace');
     renderWorkspace(appId);
-  } else if (path === '/drive') renderDrive();
-  else if (path === '/privacy') renderPrivacy();
-  else if (path === '/login' || path === '/signin') renderLogin();
-  else renderHome();
+  } else if (path === '/drive') { setPageTitle('Google Drive'); renderDrive(); }
+  else if (path === '/privacy') { setPageTitle('Privacy & Permissions'); renderPrivacy(); }
+  else if (path === '/login' || path === '/signin') { setPageTitle('Sign In'); renderLogin(); }
+  else { setPageTitle(''); renderHome(); }
 }
 
 function handleQueryMessages() {
@@ -1675,7 +1680,7 @@ async function init() {
     state.appsUpdatedAt = apps.updatedAt || null;
     state.appsSource = apps.source || '';
   } catch (error) {
-    root.innerHTML = `<div class="loading-screen"><div class="loading-mark">A</div><p>Could not reach the ArtCraft server.</p><button class="btn" id="retryBoot">Try again</button></div>`;
+    root.innerHTML = `<div class="loading-screen"><img class="loading-logo" src="/assets/brand-logo-192.png" alt="BrownWorld ArtCraft" width="52" height="52"><p>Could not reach the BrownWorld ArtCraft server.</p><button class="btn" id="retryBoot">Try again</button></div>`;
     document.getElementById('retryBoot')?.addEventListener('click', () => location.reload());
     return;
   }

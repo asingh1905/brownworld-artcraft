@@ -303,7 +303,7 @@ export function createApp(overrides = {}) {
 
   app.get('/api/apps', (req, res) => {
     const data = loadApps();
-    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('Cache-Control', 'public, max-age=30, stale-while-revalidate=300');
     res.json(data);
   });
 
@@ -474,7 +474,15 @@ export function createApp(overrides = {}) {
     etag: true,
     maxAge: 0,
     setHeaders(res, filePath) {
-      res.setHeader('Cache-Control', filePath.endsWith('index.html') ? 'no-store' : 'no-cache');
+      if (filePath.endsWith('index.html')) {
+        res.setHeader('Cache-Control', 'no-store');
+      } else if (/\.(?:png|jpg|jpeg|webp|ico|svg|woff2?)$/i.test(filePath)) {
+        res.setHeader('Cache-Control', 'public, max-age=604800');
+      } else if (/\.(?:css|js|webmanifest)$/i.test(filePath)) {
+        res.setHeader('Cache-Control', 'public, max-age=3600');
+      } else {
+        res.setHeader('Cache-Control', 'public, max-age=300');
+      }
     },
   }));
 
