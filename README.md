@@ -1,5 +1,7 @@
 # ArtCraft on BrownWorld
 
+> **Concept:** A minimal self-hosted web launcher that serves untouched official open-source ArtCraft creative apps and bridges open/save directly to each visitor's own Google Drive — no personal cloud or user document database.
+
 **Live:** https://brownworld-artcraft.duckdns.org/  
 **Repo:** https://github.com/asingh1905/brownworld-artcraft
 
