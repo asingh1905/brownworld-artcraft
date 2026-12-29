@@ -69,7 +69,7 @@ code { font-family: var(--mono); }
 .nav-link:hover { background: rgba(33, 31, 27, 0.055); color: var(--ink); }
 .nav-link.active { color: var(--pine-deep); background: var(--pine-soft); font-weight: 650; }
 .header-right { margin-left: auto; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.account-chip { display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; color: var(--ink-2); max-width: 220px; }
+.account-chip { display: inline-flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--ink-2); max-width: 240px; background: var(--card); border: 1px solid var(--line); border-radius: 999px; padding: 3px 11px 3px 4px; }
 .account-chip .email { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .account-dot { width: 26px; height: 26px; border-radius: 50%; background: var(--pine-soft); color: var(--pine-deep); display: grid; place-items: center; font-size: 11px; font-weight: 750; flex: none; }
 .status-note { font-size: 12.5px; color: var(--muted); }
@@ -126,11 +126,11 @@ code { font-family: var(--mono); }
 .copy-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 8px 0; }
 .copy-row code { background: var(--card); border: 1px solid var(--line); padding: 6px 9px; border-radius: 8px; font-size: 11.5px; word-break: break-all; }
 
-.trust-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 4px 0 8px; padding: 16px 0 26px; border-bottom: 1px solid var(--line); }
-.trust-item { display: flex; gap: 10px; align-items: flex-start; min-width: 0; }
-.trust-num { font-family: var(--serif); font-size: 26px; line-height: 1; color: var(--pine); font-weight: 600; min-width: 34px; }
-.trust-item strong { display: block; font-size: 13px; margin-bottom: 2px; }
-.trust-item span { color: var(--muted); font-size: 12px; line-height: 1.5; display: block; }
+.trust-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin: 8px 0 8px; padding: 14px 0 26px; border-bottom: 1px solid var(--line); }
+.trust-item { display: flex; gap: 14px; align-items: flex-start; min-width: 0; background: var(--card); border: 1px solid var(--line); border-radius: var(--r); padding: 15px 16px; }
+.trust-num { font-family: var(--serif); font-size: 28px; line-height: 1; color: var(--pine); font-weight: 700; min-width: 42px; height: 42px; border-radius: 11px; background: var(--pine-soft); border: 1px solid #c7dad0; display: grid; place-items: center; flex: none; }
+.trust-item strong { display: block; font-size: 13.5px; margin-bottom: 3px; color: var(--ink); }
+.trust-item span { color: var(--ink-2); font-size: 12.2px; line-height: 1.5; display: block; }
 
 .section-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin: 32px 0 14px; }
 .section-head h2 { font-family: var(--serif); font-weight: 500; font-size: 30px; letter-spacing: -0.02em; margin: 0; }
@@ -255,10 +255,18 @@ body.workspace-mode { overflow: hidden; }
 .save-state.saving { color: var(--amber); border-color: #e2cdb8; background: var(--amber-soft); }
 .save-state.saved { color: var(--green); border-color: #c4dfd2; background: var(--green-soft); }
 .save-state.error { color: var(--danger); border-color: #dcc0bc; background: #fbefed; }
-.ws-actions { display: flex; align-items: center; gap: 4px; margin-left: auto; flex: none; }
-.ws-btn { padding: 6px 9px; min-height: 32px; font-size: 12px; border-radius: 8px; white-space: nowrap; }
-.ws-select { height: 32px; padding: 0 8px; font-size: 12px; font-weight: 550; border-radius: 8px; border: 1px solid var(--line-2); background: var(--raised); color: var(--ink); cursor: pointer; max-width: 145px; }
+.ws-left { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1 1 auto; overflow: hidden; }
+.ws-actions { display: flex; align-items: center; gap: 6px; margin-left: auto; flex: 0 0 auto; }
+.ws-btn { padding: 6px 11px; min-height: 32px; font-size: 12px; border-radius: 8px; white-space: nowrap; }
+.ws-select { height: 32px; padding: 0 8px; font-size: 12px; font-weight: 600; border-radius: 8px; border: 1px solid var(--line-2); background: var(--raised); color: var(--ink); cursor: pointer; max-width: 112px; }
 .ws-select:focus { border-color: var(--pine); outline: none; }
+.ws-more-wrap { position: relative; flex: none; }
+.ws-more-btn { background: var(--raised); border-color: var(--line-2); }
+.ws-menu { position: absolute; right: 0; top: calc(100% + 6px); min-width: 210px; background: var(--card); border: 1px solid var(--line-2); border-radius: 12px; padding: 6px; box-shadow: var(--shadow-2); z-index: 80; display: grid; gap: 2px; }
+.ws-menu[hidden] { display: none; }
+.ws-menu-item { display: flex; align-items: center; width: 100%; text-align: left; border: 0; background: transparent; color: var(--ink); font-size: 13px; font-weight: 500; padding: 8px 10px; border-radius: 8px; cursor: pointer; white-space: nowrap; }
+.ws-menu-item:hover { background: var(--pine-soft); color: var(--pine-deep); }
+.ws-menu-sep { height: 1px; background: var(--line); margin: 4px 6px; }
 .save-choice-meta { margin-bottom: 12px; }
 .save-dest-grid { display: grid; gap: 8px; }
 .save-dest-card { display: grid; gap: 3px; text-align: left; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line-2); background: var(--raised); cursor: pointer; transition: border-color .14s, background .14s, transform .1s; }
@@ -320,9 +328,10 @@ body.workspace-mode { overflow: hidden; }
   .file-row > span.muted { font-size: 11.5px; }
   .file-actions { flex: 1 1 100%; justify-content: flex-start; overflow-x: auto; padding-top: 2px; }
   .ws-divider { display: none; }
-  .ws-file { max-width: 140px; }
-  .ws-actions { width: 100%; overflow-x: auto; padding: 3px 0 1px; margin-left: 0; }
-  .workspace-bar { flex-wrap: wrap; }
+  .ws-file { max-width: 110px; }
+  .ws-left { flex: 1 1 auto; }
+  .ws-actions { width: auto; margin-left: auto; overflow: visible; padding: 0; }
+  .workspace-bar { flex-wrap: wrap; gap: 6px 8px; }
   .app-loading { padding: 12px; }
   .loader-card { padding: 20px; }
   .prose section { padding: 16px; }

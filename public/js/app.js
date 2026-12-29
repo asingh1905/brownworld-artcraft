@@ -210,7 +210,7 @@ function headerHtml(active) {
   const me = state.me;
   let right = '';
   if (me?.authenticated) {
-    right = `<span class="account-chip"><span class="account-dot">${esc(initials(me.user.name))}</span><span class="email">${esc(me.user.email)}</span></span><button class="btn btn-quiet btn-small" id="logoutBtn">Sign out</button>`;
+    right = `<span class="account-chip" title="${esc(me.user.email)}"><span class="account-dot">${esc(initials(me.user.name))}</span><span class="email">${esc(me.user.email)}</span></span><button class="btn btn-small" id="logoutBtn">Sign out</button>`;
   } else if (me?.google?.configured) {
     right = `<a class="btn btn-primary btn-small" href="${esc(loginPageUrl())}" data-route>Sign in</a>`;
   } else {
@@ -330,10 +330,10 @@ function renderHome() {
         </figure>
       </section>
 
-      <section class="trust-row" aria-label="How ArtCraft works">
+      <section class="trust-row" aria-label="How BrownWorld ArtCraft works">
         <div class="trust-item"><span class="trust-num">${state.apps.length}</span><div><strong>Official apps, auto-updated</strong><span>Exact GitHub release builds; versions come from the live manifest, not hard-coded pages.</span></div></div>
-        <div class="trust-item"><span class="trust-num">${driveCount}</span><div><strong>Save straight to your Drive</strong><span>Apps with the ArtCraft bridge open/save into the ArtCraft folder in your own Google Drive.</span></div></div>
-        <div class="trust-item"><span class="trust-num">${deviceCount}</span><div><strong>Device-save apps, clearly marked</strong><span>Their upstream builds have no Drive bridge yet; save on your device and upload from Drive.</span></div></div>
+        <div class="trust-item"><span class="trust-num">${driveCount}</span><div><strong>Drive or computer saves</strong><span>Save/export to your Google Drive, download to your PC, or choose both on every save.</span></div></div>
+        <div class="trust-item"><span class="trust-num">${deviceCount}</span><div><strong>Device-save apps, clearly marked</strong><span>Save to your device inside the app, then upload to Drive anytime from the toolbar.</span></div></div>
       </section>
 
       <div class="section-head" id="apps">
@@ -857,6 +857,7 @@ function destroyWorkspace() {
     clearTimeout(ws.saveTimer);
     if (ws.loadTimer) clearInterval(ws.loadTimer);
     if (ws.fsHandler) document.removeEventListener('fullscreenchange', ws.fsHandler);
+    if (ws.menuClickHandler) document.removeEventListener('click', ws.menuClickHandler);
     if (ws.iframe) {
       if (ws.onFrameLoad) ws.iframe.removeEventListener('load', ws.onFrameLoad);
       try { ws.iframe.src = 'about:blank'; } catch {}
@@ -1019,33 +1020,66 @@ function renderWorkspace(appId) {
           : `<div class="local-banner"><span>Not signed in: saves download directly to your computer. ${state.me?.google?.configured ? `<a class="banner-btn" href="${esc(signInHref)}" data-route>Sign in with Google</a> to also save or export to Google Drive.` : ''}</span></div>`)
       : `<div class="local-banner"><span><strong>${esc(app.name)}</strong> saves directly to your computer. ${signedIn ? 'After saving/exporting inside the app, click <strong>Upload to Drive</strong> to store or edit it in your ArtCraft Drive folder.' : `Want to back up to Drive? <a class="banner-btn" href="${esc(signInHref)}" data-route>Sign in with Google</a>.`}</span></div>`;
   const bridgeHostActions = `
-    <button class="btn btn-quiet btn-small ws-btn" id="wsDriveBtn" title="Open from Google Drive">Drive files</button>
-    <button class="btn btn-quiet btn-small ws-btn" id="wsOpenLocal" title="Open a file from your computer">Open PC</button>
-    <select id="wsSaveDest" class="ws-select" aria-label="Where to save files" title="Choose where Save/Export sends files">
-      <option value="ask" ${saveDest === 'ask' ? 'selected' : ''}>Save: Ask me</option>
-      <option value="drive" ${saveDest === 'drive' ? 'selected' : ''}>Save: Drive</option>
-      <option value="device" ${saveDest === 'device' ? 'selected' : ''}>Save: Computer</option>
+    <select id="wsSaveDest" class="ws-select" aria-label="Where to save files" title="Default save destination">
+      <option value="ask" ${saveDest === 'ask' ? 'selected' : ''}>Ask me</option>
+      <option value="drive" ${saveDest === 'drive' ? 'selected' : ''}>Drive</option>
+      <option value="device" ${saveDest === 'device' ? 'selected' : ''}>Computer</option>
     </select>
     <button class="btn btn-primary btn-small ws-btn" id="wsSaveBtn" title="Save or export your file">Save / Export</button>
-    <button class="btn btn-quiet btn-small ws-btn" id="wsDownloadBtn" title="Download the last saved/exported copy to your computer">Download PC</button>
+    <div class="ws-more-wrap">
+      <button class="btn btn-small ws-btn ws-more-btn" id="wsMoreBtn" aria-expanded="false" aria-haspopup="menu" title="More options">More ▾</button>
+      <div class="ws-menu" id="wsMenu" role="menu" hidden>
+        <button type="button" class="ws-menu-item" role="menuitem" id="wsDriveBtn">Open from Google Drive</button>
+        <button type="button" class="ws-menu-item" role="menuitem" id="wsOpenLocal">Open from Computer</button>
+        <button type="button" class="ws-menu-item" role="menuitem" id="wsDownloadBtn">Download copy to PC</button>
+        <div class="ws-menu-sep"></div>
+        <button type="button" class="ws-menu-item" role="menuitem" id="wsFullscreen">Full screen</button>
+        <button type="button" class="ws-menu-item" role="menuitem" id="wsHideBar">Hide toolbar</button>
+        <a class="ws-menu-item" role="menuitem" href="/apps/${encodeURIComponent(app.id)}/" target="_blank" rel="noopener">Open in new tab ↗</a>
+      </div>
+    </div>
   `;
   const nonBridgeActions = signedIn
-    ? `<button class="btn btn-quiet btn-small ws-btn" id="wsDriveBtn" title="View or manage your ArtCraft Drive files">Drive files</button><button class="btn btn-primary btn-small ws-btn" id="wsUploadDriveBtn" title="Upload a saved file from your computer to Google Drive">Upload to Drive</button>`
-    : (state.me?.google?.configured ? `<a class="btn btn-primary btn-small ws-btn" href="${esc(signInHref)}" data-route>Sign in for Drive</a>` : `<a class="btn btn-small ws-btn" href="/login" data-route>Drive setup</a>`);
-  const signedOutBridgeActions = state.me?.google?.configured
-    ? `<a class="btn btn-primary btn-small ws-btn" href="${esc(signInHref)}" data-route>Sign in for Drive</a>`
-    : `<a class="btn btn-small ws-btn" href="/login" data-route>Drive setup</a>`;
+    ? `<button class="btn btn-primary btn-small ws-btn" id="wsUploadDriveBtn" title="Upload a saved file from your computer to Google Drive">Upload to Drive</button>
+    <div class="ws-more-wrap">
+      <button class="btn btn-small ws-btn ws-more-btn" id="wsMoreBtn" aria-expanded="false" aria-haspopup="menu" title="More options">More ▾</button>
+      <div class="ws-menu" id="wsMenu" role="menu" hidden>
+        <button type="button" class="ws-menu-item" role="menuitem" id="wsDriveBtn">View Drive files</button>
+        <div class="ws-menu-sep"></div>
+        <button type="button" class="ws-menu-item" role="menuitem" id="wsFullscreen">Full screen</button>
+        <button type="button" class="ws-menu-item" role="menuitem" id="wsHideBar">Hide toolbar</button>
+        <a class="ws-menu-item" role="menuitem" href="/apps/${encodeURIComponent(app.id)}/" target="_blank" rel="noopener">Open in new tab ↗</a>
+      </div>
+    </div>`
+    : `${state.me?.google?.configured ? `<a class="btn btn-primary btn-small ws-btn" href="${esc(signInHref)}" data-route>Sign in</a>` : `<a class="btn btn-small ws-btn" href="/login" data-route>Drive setup</a>`}
+    <div class="ws-more-wrap">
+      <button class="btn btn-small ws-btn ws-more-btn" id="wsMoreBtn" aria-expanded="false" aria-haspopup="menu" title="More options">More ▾</button>
+      <div class="ws-menu" id="wsMenu" role="menu" hidden>
+        <button type="button" class="ws-menu-item" role="menuitem" id="wsFullscreen">Full screen</button>
+        <button type="button" class="ws-menu-item" role="menuitem" id="wsHideBar">Hide toolbar</button>
+        <a class="ws-menu-item" role="menuitem" href="/apps/${encodeURIComponent(app.id)}/" target="_blank" rel="noopener">Open in new tab ↗</a>
+      </div>
+    </div>`;
+  const signedOutBridgeActions = `${state.me?.google?.configured ? `<a class="btn btn-primary btn-small ws-btn" href="${esc(signInHref)}" data-route>Sign in</a>` : `<a class="btn btn-small ws-btn" href="/login" data-route>Drive setup</a>`}
+    <div class="ws-more-wrap">
+      <button class="btn btn-small ws-btn ws-more-btn" id="wsMoreBtn" aria-expanded="false" aria-haspopup="menu" title="More options">More ▾</button>
+      <div class="ws-menu" id="wsMenu" role="menu" hidden>
+        <button type="button" class="ws-menu-item" role="menuitem" id="wsFullscreen">Full screen</button>
+        <button type="button" class="ws-menu-item" role="menuitem" id="wsHideBar">Hide toolbar</button>
+        <a class="ws-menu-item" role="menuitem" href="/apps/${encodeURIComponent(app.id)}/" target="_blank" rel="noopener">Open in new tab ↗</a>
+      </div>
+    </div>`;
   root.innerHTML = `<div class="workspace-page" id="workspacePage">
     <header class="workspace-bar">
-      <a class="back-link" href="/" data-route>← Apps</a><span class="ws-divider"></span>
-      <span class="ws-app">${iconHtml(app, 'file-icon')}<span>${esc(app.name)}</span></span>
-      <span class="ws-file" id="wsFile">${hostMode ? (driveFileId ? 'Opening from Drive…' : 'New file') : (bridge ? 'On this computer' : 'Saves to this device')}</span>
-      <span class="save-state" id="wsSaveState">${hostMode ? 'Preparing…' : (bridge ? 'Local file mode' : 'Device save')}</span>
+      <div class="ws-left">
+        <a class="back-link" href="/" data-route>← Apps</a>
+        <span class="ws-divider"></span>
+        <span class="ws-app">${iconHtml(app, 'file-icon')}<span>${esc(app.name)}</span></span>
+        <span class="ws-file" id="wsFile">${hostMode ? (driveFileId ? 'Opening from Drive…' : 'New file') : (bridge ? 'On this computer' : 'Device save')}</span>
+        <span class="save-state" id="wsSaveState">${hostMode ? 'Preparing…' : (bridge ? 'Local mode' : 'Device save')}</span>
+      </div>
       <div class="ws-actions">
         ${hostMode ? bridgeHostActions : (bridge ? signedOutBridgeActions : nonBridgeActions)}
-        <button class="btn btn-quiet btn-small ws-btn" id="wsFullscreen" title="Full screen">Full screen</button>
-        <button class="btn btn-quiet btn-small ws-btn" id="wsHideBar" title="Hide toolbar">Hide bar</button>
-        <a class="btn btn-quiet btn-small ws-btn" href="/apps/${encodeURIComponent(app.id)}/" target="_blank" rel="noopener">New tab ↗</a>
       </div>
     </header>
     ${localBanner}
@@ -1082,6 +1116,28 @@ function renderWorkspace(appId) {
     loadTimer: null, loadFinished: false, fsHandler: null, barHiddenByUser: false, openSeq: 0,
   };
   state.workspace = ws;
+
+  // Compact "More ▾" dropdown menu
+  const moreBtn = document.getElementById('wsMoreBtn');
+  const wsMenu = document.getElementById('wsMenu');
+  const closeWsMenu = () => {
+    if (!wsMenu || !moreBtn) return;
+    wsMenu.hidden = true;
+    moreBtn.setAttribute('aria-expanded', 'false');
+  };
+  moreBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const open = wsMenu.hidden;
+    wsMenu.hidden = !open;
+    moreBtn.setAttribute('aria-expanded', String(open));
+  });
+  wsMenu?.addEventListener('click', (e) => {
+    if (e.target.closest('.ws-menu-item')) closeWsMenu();
+  });
+  ws.menuClickHandler = (e) => {
+    if (wsMenu && !wsMenu.hidden && !e.target.closest('.ws-more-wrap')) closeWsMenu();
+  };
+  document.addEventListener('click', ws.menuClickHandler);
 
   // Fullscreen + focus mode (hide/show toolbar)
   const fullBtn = document.getElementById('wsFullscreen');
@@ -1167,6 +1223,7 @@ function renderWorkspace(appId) {
   });
   document.getElementById('wsSaveDest')?.addEventListener('change', (e) => {
     const dest = setSaveDest(e.target.value);
+    if (!ws.dirty && !ws.saveInFlight && !ws.currentFileId) setSaveState(ws, saveDestBadgeText());
     toast(dest === 'ask' ? 'ArtCraft will ask where to save/export each time.' : (dest === 'drive' ? 'Saves & exports will go to Google Drive.' : 'Saves & exports will download to your computer.'));
   });
   document.getElementById('wsSaveBtn')?.addEventListener('click', () => openSaveExportMenu(ws));
@@ -1248,6 +1305,12 @@ function setSaveDest(dest) {
   const safe = (dest === 'drive' || dest === 'device' || dest === 'ask') ? dest : 'ask';
   try { localStorage.setItem('artcraft_save_dest', safe); } catch {}
   return safe;
+}
+function saveDestBadgeText() {
+  const d = getSaveDest();
+  if (d === 'drive') return 'Saves to Drive';
+  if (d === 'device') return 'Saves to Computer';
+  return 'Ask where to save';
 }
 function downloadBytesToDevice(bytes, name, mime) {
   const blob = new Blob([bytes], { type: mime || mimeFor(name) || 'application/octet-stream' });
@@ -1512,7 +1575,7 @@ function handleAppMessage(ws, message) {
     flushPendingOpen(ws);
     if (hadPending || ws.openSeq > 0) setSaveState(ws, 'Opening…');
     else if (ws.currentFileId) setSaveState(ws, 'Ready', '');
-    else setSaveState(ws, 'New file · saves to Drive');
+    else setSaveState(ws, saveDestBadgeText());
   } else if (kind === 'save') {
     const msg = ws.nextSaveDest ? { ...message, _forceDest: ws.nextSaveDest } : message;
     ws.nextSaveDest = null;
