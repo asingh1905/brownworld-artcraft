@@ -128,9 +128,9 @@ code { font-family: var(--mono); }
 
 .trust-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin: 8px 0 8px; padding: 14px 0 26px; border-bottom: 1px solid var(--line); }
 .trust-item { display: flex; gap: 14px; align-items: flex-start; min-width: 0; background: var(--card); border: 1px solid var(--line); border-radius: var(--r); padding: 15px 16px; }
-.trust-num { font-family: var(--serif); font-size: 28px; line-height: 1; color: var(--pine); font-weight: 700; min-width: 42px; height: 42px; border-radius: 11px; background: var(--pine-soft); border: 1px solid #c7dad0; display: grid; place-items: center; flex: none; }
 .trust-item strong { display: block; font-size: 13.5px; margin-bottom: 3px; color: var(--ink); }
 .trust-item span { color: var(--ink-2); font-size: 12.2px; line-height: 1.5; display: block; }
+.trust-item .trust-num { font-family: var(--serif); font-size: 22px; line-height: 1; color: var(--pine-deep); font-weight: 700; width: 44px; min-width: 44px; height: 44px; border-radius: 12px; background: var(--pine-soft); border: 1px solid #c7dad0; display: flex; align-items: center; justify-content: center; flex: none; }
 
 .section-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin: 32px 0 14px; }
 .section-head h2 { font-family: var(--serif); font-weight: 500; font-size: 30px; letter-spacing: -0.02em; margin: 0; }
